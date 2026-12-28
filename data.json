@@ -1,0 +1,934 @@
+[
+  {
+    "pr": 3940,
+    "merged": "2026-12-26T00:01:40Z",
+    "base": "600d7720ea0f32a8e51ae09a75836234e101158c",
+    "issues": [
+      {
+        "number": 2205,
+        "title": "rewrite the parser",
+        "body": "Click currently uses a modified copy of optparse to parse command line arguments. In order to use it, Click creates an entire optparse class structure mirroring the structure that users write, which seems like unnecessary overhead. Click also goes beyond what optparse was intended for, which means there's a lot of working around how optparse works. There are old issues about the processing being an issue, and newer features are also affected because it's hard to manage whether the parser or the processing will get values or raise errors.\r\n\r\nMost of the code in our parser copy isn't even the actual parsing code, it's all the optparse equivalent objects to Click's objects. I've started working on a new parser that works directly from the Click objects, instead of constructing a separate parser structure.\r\n\r\nThe following open issues are related, although I'm not guaranteeing that they'll all be immediately fixed with the rewrite. Some of them are also affected by the processing pipeline, which happens after parsing.\r\n\r\n* https://github.com/pallets/click/issues/473\r\n* https://github.com/pallets/click/issues/590\r\n* https://github.com/pallets/click/issues/602\r\n* https://github.com/pallets/click/issues/611\r\n* https://github.com/pallets/click/issues/619\r\n* https://github.com/pallets/click/issues/680\r\n* https://github.com/pallets/click/issues/742\r\n* https://github.com/pallets/click/issues/1269\r\n* https://github.com/pallets/click/issues/1279\r\n* https://github.com/pallets/click/issues/1322\r\n* https://github.com/pallets/click/issues/1340\r\n* https://github.com/pallets/click/issues/1394\r\n* https://github.com/pallets/click/issues/1489\r\n* https://github.com/pallets/click/issues/1574\r\n* https://github.com/pallets/click/issues/1992"
+      },
+      {
+        "number": 2676,
+        "title": "Support for Automatically Parsing Negative Number Arguments",
+        "body": "I would like to re-open the discussion from issue #555 and #1624.\r\n\r\nMy program makes heavy use of numeric arguments, including negative numbers, special float values (NaN, Infinity..), negative hex numbers, etc.\r\n\r\nAt the moment I'm using the following monkey patch as a work-around:\r\n\r\n```python\r\nfrom click.parser import OptionParser, ParsingState\r\n\r\n\r\ndef _is_number(arg: str) -> bool:\r\n    try:\r\n        _ = int(arg, 0)\r\n    except ValueError:\r\n        try:\r\n            _ = float(arg)\r\n        except ValueError:\r\n            return False\r\n    return True\r\n\r\n\r\n# Allow negative numbers as arguments\r\n#\r\n# Based on click/parser.py v8.1.7\r\n#\r\ndef _process_args_for_options(self, state: ParsingState) -> None:\r\n    while state.rargs:\r\n        arg = state.rargs.pop(0)\r\n        if arg == \"--\":\r\n            return\r\n        elif arg[:1] in self._opt_prefixes and len(arg) > 1 and not _is_number(arg):\r\n            self._process_opts(arg, state)\r\n        elif self.allow_interspersed_args:\r\n            state.largs.append(arg)\r\n        else:\r\n            state.rargs.insert(0, arg)\r\n            return\r\n\r\n\r\n# Monkey-patch the OptionParser class\r\n#\r\nOptionParser._process_args_for_options = _process_args_for_options\r\n```\r\n\r\nIt would be nice, if click would offer an official mode that accepts negative numbers.\r\nI can also submit a PR, but would need further input on how to properly integrate the feature."
+      },
+      {
+        "number": 2871,
+        "title": "Support for negative integer optional values",
+        "body": "Currently if I define an option with an optional value it will fail if the value is a negative integer.\n\nConsider this:\n\n```python\nimport click\n\n@click.command()\n@click.option('--value', is_flag=False, flag_value=10, default=None, type=int)\ndef count(value):\n    print(f'{value=}')\n\nif __name__ == '__main__':\n    count()\n```\n\nIs we run this we get:\n\n```\n$ python example.py\nvalue=None\n$ python example.py --value\nvalue=10\n$ python example.py --value 1\nvalue=1\n$ python example.py --value -2\nUsage: example.py [OPTIONS]\nTry 'example.py --help' for help.\n\nError: No such option: -2\n```\n\nThis makes sense since the '-' signals another option, but since we're looking for integer values this could be tested, if it's an integer it would be considered as a option value otherwise the normal processing would continue."
+      },
+      {
+        "number": 3045,
+        "title": "Allow optional argument(s) to precede mandatory argument(s)",
+        "body": "I would like to be able to define a command that takes two arguments, of which the _first_ is optional, like this:\n\n```python\nimport click\n@click.command()\n@click.argument(\"foo\", required=False)\n@click.argument(\"bar\", required=True)\ndef main(*, bar: str, foo: str | None = None) -> None:\n    click.echo(f\"foo={foo!r} bar={bar!r}\")\nif __name__ == \"__main__\": main()\n```\n\nThis program behaves as expected when two arguments are provided, and the `--help` output of this program correctly reflects my intent:\n\n```none\n$ python3 test.py --help\nUsage: test.py [OPTIONS] [FOO] BAR\n\nOptions:\n  --help  Show this message and exit.\n```\n\nThe error message when _no_ arguments are provided is also correct as is:\n\n```none\n$ python3 test.py\nUsage: test.py [OPTIONS] [FOO] BAR\nTry 'test.py --help' for help.\n\nError: Missing argument 'BAR'.\n```\n\nHowever, when only one argument is provided, it is assigned to 'foo' rather than 'bar' and so you get an error again:\n\n```none\n$ python3 test.py a\nUsage: test.py [OPTIONS] [FOO] BAR\nTry 'test.py --help' for help.\n\nError: Missing argument 'BAR'.\n```\n\nInstead, this invocation should set 'foo' to None and 'bar' to \"b\" and execute the command.\n\nNote that click does currently support putting a _zero-or-more_ argument before a required argument, and this usage appears in the official [`inout` example](https://github.com/pallets/click/blob/main/examples/inout/inout.py), so I presume it's on purpose.  This slight variation on the example above works as expected:\n\n```python\nimport click\n\n@click.command()\n@click.argument(\"foo\", nargs=-1)\n@click.argument(\"bar\", required=True)\ndef fn(*, bar: str, foo: list[str]) -> None:\n    click.echo(f\"foo={foo!r} bar={bar!r}\")\n\nfn()\n```\n\n-->\n\n```\n$ python3 test2.py a\nfoo=() bar='a'\n$ python3 test.py a b\nfoo=('a',) bar='b'\n$ python3 test.py a b c\nfoo=('a', 'b') bar='c'\n```\n\nSo, not being able to do the same with a _zero-or-one_ argument followed by a required argument seems inconsistent.\n\n----\n\nHere is an excerpt of help text for the program that motivated me to want this feature:\n\n```none\nmast-upload check-label [<label.yml>] <directory>\n\nThis mode assists you with the process of finalizing the label.\nIt checks for syntax errors, missing metadata, files in the data\nset directory that aren\u2019t covered by the label or explicitly marked as\nexcluded from the data set, files that don\u2019t match what the label says\nabout them, etc.  Unlike `mast-upload scan` this mode will not modify\nthe label.  If you give only a directory on the command line, it will\nlook for `CONTENTS.YML` in the top level of the directory.\n```\n\nPutting the \"label.yml\" argument after the \"directory\" argument would confuse people into thinking that the _directory_ is being checked against the _label_, rather than the reality that the _label_ is being checked against the _directory_.\n\nIt is possible to work around the absence of this feature by shuffling parameters around after the fact in the command body:\n\n```python\nimport click\n@click.command()\n@click.argument(\"bar_or_foo\", metavar=\"[FOO]\", required=True)\n@click.argument(\"bar_or_none\", metavar=\"BAR\", required=False)\ndef main(*, bar_or_foo: str, bar_or_none: bar | None) -> None:\n    if bar_or_none is None:\n        foo = None\n        bar = bar_or_foo\n    else:\n        foo = bar_or_foo\n        bar = bar_or_none \n    click.echo(f\"foo={foo!r} bar={bar!r}\")\nif __name__ == \"__main__\": main()\n```\n\nbut this is fiddly and error-prone.\n\n----\n\nRight now, I only want this for programs which take exactly one or two command line arguments, of which the first is optional and the second is required.  A logical generalization would be to programs that take _one or more_ optional command line arguments, followed by _one or more_ required command line arguments.  The parser should count the actual number of non-option arguments supplied, issue an error if the count is less than the number of required arguments, fill in the required arguments left to right with the _last_ N non-option arguments, and then fill in the optional arguments left to right with whatever's left over.\n\nFurther generalization - to an arbitrary intermingling of required and optional - strikes me as undesirable, as the resultant CLI would be very confusing.  However, Click should _error out_ if the programmer tries to specify a mingled order, rather than generating a --help text that looks like nothing is wrong."
+      },
+      {
+        "number": 3156,
+        "title": "Remove deprecated code for 9.0",
+        "body": "<!--\nReplace this comment with a description of what the feature should do.\nInclude details such as links to relevant specs or previous discussions.\n-->\n\n<!--\nReplace this comment with an example of the problem which this feature\nwould resolve. Is this problem solvable without changes to Click, such\nas by subclassing or using an extension?\n-->"
+      }
+    ],
+    "files": [
+      "src/click/core.py",
+      "src/click/formatting.py",
+      "src/click/testing.py"
+    ]
+  },
+  {
+    "pr": 3929,
+    "merged": "2026-12-10T00:37:22Z",
+    "base": "4f776f287abe8ccccad8085ecfd8e1dbf33466f0",
+    "issues": [
+      {
+        "number": 3156,
+        "title": "Remove deprecated code for 9.0",
+        "body": "<!--\nReplace this comment with a description of what the feature should do.\nInclude details such as links to relevant specs or previous discussions.\n-->\n\n<!--\nReplace this comment with an example of the problem which this feature\nwould resolve. Is this problem solvable without changes to Click, such\nas by subclassing or using an extension?\n-->"
+      },
+      {
+        "number": 3930,
+        "title": "Cleanups for 9.0",
+        "body": "- [ ] delete the old `parser-rewrite-1` branch\n- [x] https://github.com/pallets/click/pull/3929\n- [ ] https://github.com/pallets/click/pull/3940\n- [x] https://github.com/pallets/click/pull/3936\n- [x] https://github.com/pallets/click/pull/3941"
+      }
+    ],
+    "files": [
+      "src/click/__init__.py",
+      "src/click/core.py",
+      "src/click/testing.py",
+      "src/click/utils.py"
+    ]
+  },
+  {
+    "pr": 3924,
+    "merged": "2026-12-09T18:37:54Z",
+    "base": "08b803cf32ceb2ae6a772c62d5da42757a897d44",
+    "issues": [
+      {
+        "number": 2205,
+        "title": "rewrite the parser",
+        "body": "Click currently uses a modified copy of optparse to parse command line arguments. In order to use it, Click creates an entire optparse class structure mirroring the structure that users write, which seems like unnecessary overhead. Click also goes beyond what optparse was intended for, which means there's a lot of working around how optparse works. There are old issues about the processing being an issue, and newer features are also affected because it's hard to manage whether the parser or the processing will get values or raise errors.\r\n\r\nMost of the code in our parser copy isn't even the actual parsing code, it's all the optparse equivalent objects to Click's objects. I've started working on a new parser that works directly from the Click objects, instead of constructing a separate parser structure.\r\n\r\nThe following open issues are related, although I'm not guaranteeing that they'll all be immediately fixed with the rewrite. Some of them are also affected by the processing pipeline, which happens after parsing.\r\n\r\n* https://github.com/pallets/click/issues/473\r\n* https://github.com/pallets/click/issues/590\r\n* https://github.com/pallets/click/issues/602\r\n* https://github.com/pallets/click/issues/611\r\n* https://github.com/pallets/click/issues/619\r\n* https://github.com/pallets/click/issues/680\r\n* https://github.com/pallets/click/issues/742\r\n* https://github.com/pallets/click/issues/1269\r\n* https://github.com/pallets/click/issues/1279\r\n* https://github.com/pallets/click/issues/1322\r\n* https://github.com/pallets/click/issues/1340\r\n* https://github.com/pallets/click/issues/1394\r\n* https://github.com/pallets/click/issues/1489\r\n* https://github.com/pallets/click/issues/1574\r\n* https://github.com/pallets/click/issues/1992"
+      },
+      {
+        "number": 2676,
+        "title": "Support for Automatically Parsing Negative Number Arguments",
+        "body": "I would like to re-open the discussion from issue #555 and #1624.\r\n\r\nMy program makes heavy use of numeric arguments, including negative numbers, special float values (NaN, Infinity..), negative hex numbers, etc.\r\n\r\nAt the moment I'm using the following monkey patch as a work-around:\r\n\r\n```python\r\nfrom click.parser import OptionParser, ParsingState\r\n\r\n\r\ndef _is_number(arg: str) -> bool:\r\n    try:\r\n        _ = int(arg, 0)\r\n    except ValueError:\r\n        try:\r\n            _ = float(arg)\r\n        except ValueError:\r\n            return False\r\n    return True\r\n\r\n\r\n# Allow negative numbers as arguments\r\n#\r\n# Based on click/parser.py v8.1.7\r\n#\r\ndef _process_args_for_options(self, state: ParsingState) -> None:\r\n    while state.rargs:\r\n        arg = state.rargs.pop(0)\r\n        if arg == \"--\":\r\n            return\r\n        elif arg[:1] in self._opt_prefixes and len(arg) > 1 and not _is_number(arg):\r\n            self._process_opts(arg, state)\r\n        elif self.allow_interspersed_args:\r\n            state.largs.append(arg)\r\n        else:\r\n            state.rargs.insert(0, arg)\r\n            return\r\n\r\n\r\n# Monkey-patch the OptionParser class\r\n#\r\nOptionParser._process_args_for_options = _process_args_for_options\r\n```\r\n\r\nIt would be nice, if click would offer an official mode that accepts negative numbers.\r\nI can also submit a PR, but would need further input on how to properly integrate the feature."
+      },
+      {
+        "number": 2871,
+        "title": "Support for negative integer optional values",
+        "body": "Currently if I define an option with an optional value it will fail if the value is a negative integer.\n\nConsider this:\n\n```python\nimport click\n\n@click.command()\n@click.option('--value', is_flag=False, flag_value=10, default=None, type=int)\ndef count(value):\n    print(f'{value=}')\n\nif __name__ == '__main__':\n    count()\n```\n\nIs we run this we get:\n\n```\n$ python example.py\nvalue=None\n$ python example.py --value\nvalue=10\n$ python example.py --value 1\nvalue=1\n$ python example.py --value -2\nUsage: example.py [OPTIONS]\nTry 'example.py --help' for help.\n\nError: No such option: -2\n```\n\nThis makes sense since the '-' signals another option, but since we're looking for integer values this could be tested, if it's an integer it would be considered as a option value otherwise the normal processing would continue."
+      },
+      {
+        "number": 3045,
+        "title": "Allow optional argument(s) to precede mandatory argument(s)",
+        "body": "I would like to be able to define a command that takes two arguments, of which the _first_ is optional, like this:\n\n```python\nimport click\n@click.command()\n@click.argument(\"foo\", required=False)\n@click.argument(\"bar\", required=True)\ndef main(*, bar: str, foo: str | None = None) -> None:\n    click.echo(f\"foo={foo!r} bar={bar!r}\")\nif __name__ == \"__main__\": main()\n```\n\nThis program behaves as expected when two arguments are provided, and the `--help` output of this program correctly reflects my intent:\n\n```none\n$ python3 test.py --help\nUsage: test.py [OPTIONS] [FOO] BAR\n\nOptions:\n  --help  Show this message and exit.\n```\n\nThe error message when _no_ arguments are provided is also correct as is:\n\n```none\n$ python3 test.py\nUsage: test.py [OPTIONS] [FOO] BAR\nTry 'test.py --help' for help.\n\nError: Missing argument 'BAR'.\n```\n\nHowever, when only one argument is provided, it is assigned to 'foo' rather than 'bar' and so you get an error again:\n\n```none\n$ python3 test.py a\nUsage: test.py [OPTIONS] [FOO] BAR\nTry 'test.py --help' for help.\n\nError: Missing argument 'BAR'.\n```\n\nInstead, this invocation should set 'foo' to None and 'bar' to \"b\" and execute the command.\n\nNote that click does currently support putting a _zero-or-more_ argument before a required argument, and this usage appears in the official [`inout` example](https://github.com/pallets/click/blob/main/examples/inout/inout.py), so I presume it's on purpose.  This slight variation on the example above works as expected:\n\n```python\nimport click\n\n@click.command()\n@click.argument(\"foo\", nargs=-1)\n@click.argument(\"bar\", required=True)\ndef fn(*, bar: str, foo: list[str]) -> None:\n    click.echo(f\"foo={foo!r} bar={bar!r}\")\n\nfn()\n```\n\n-->\n\n```\n$ python3 test2.py a\nfoo=() bar='a'\n$ python3 test.py a b\nfoo=('a',) bar='b'\n$ python3 test.py a b c\nfoo=('a', 'b') bar='c'\n```\n\nSo, not being able to do the same with a _zero-or-one_ argument followed by a required argument seems inconsistent.\n\n----\n\nHere is an excerpt of help text for the program that motivated me to want this feature:\n\n```none\nmast-upload check-label [<label.yml>] <directory>\n\nThis mode assists you with the process of finalizing the label.\nIt checks for syntax errors, missing metadata, files in the data\nset directory that aren\u2019t covered by the label or explicitly marked as\nexcluded from the data set, files that don\u2019t match what the label says\nabout them, etc.  Unlike `mast-upload scan` this mode will not modify\nthe label.  If you give only a directory on the command line, it will\nlook for `CONTENTS.YML` in the top level of the directory.\n```\n\nPutting the \"label.yml\" argument after the \"directory\" argument would confuse people into thinking that the _directory_ is being checked against the _label_, rather than the reality that the _label_ is being checked against the _directory_.\n\nIt is possible to work around the absence of this feature by shuffling parameters around after the fact in the command body:\n\n```python\nimport click\n@click.command()\n@click.argument(\"bar_or_foo\", metavar=\"[FOO]\", required=True)\n@click.argument(\"bar_or_none\", metavar=\"BAR\", required=False)\ndef main(*, bar_or_foo: str, bar_or_none: bar | None) -> None:\n    if bar_or_none is None:\n        foo = None\n        bar = bar_or_foo\n    else:\n        foo = bar_or_foo\n        bar = bar_or_none \n    click.echo(f\"foo={foo!r} bar={bar!r}\")\nif __name__ == \"__main__\": main()\n```\n\nbut this is fiddly and error-prone.\n\n----\n\nRight now, I only want this for programs which take exactly one or two command line arguments, of which the first is optional and the second is required.  A logical generalization would be to programs that take _one or more_ optional command line arguments, followed by _one or more_ required command line arguments.  The parser should count the actual number of non-option arguments supplied, issue an error if the count is less than the number of required arguments, fill in the required arguments left to right with the _last_ N non-option arguments, and then fill in the optional arguments left to right with whatever's left over.\n\nFurther generalization - to an arbitrary intermingling of required and optional - strikes me as undesirable, as the resultant CLI would be very confusing.  However, Click should _error out_ if the programmer tries to specify a mingled order, rather than generating a --help text that looks like nothing is wrong."
+      }
+    ],
+    "files": [
+      "src/click/__init__.py",
+      "src/click/_utils.py",
+      "src/click/core.py",
+      "src/click/formatting.py",
+      "src/click/parser.py",
+      "src/click/shell_completion.py"
+    ]
+  },
+  {
+    "pr": 3902,
+    "merged": "2026-11-12T16:28:55Z",
+    "base": "8abb77a8432e03ed14a95f972b44f905279415a7",
+    "issues": [
+      {
+        "number": 231,
+        "title": "Single-character wrapped lines with long options",
+        "body": "When I run the script at the bottom I get the following output. I would, obviously, expect ALSOLONG to be all together on the second row.\n\n```\nUsage: example.py relatively_long example [OPTIONS] FIRST SECOND LONGISH\n                                          A\n                                          L\n                                          S\n                                          O\n                                          L\n                                          O\n                                          N\n                                          G\n\nError: Missing argument \"first\".\n```\n## \n\n``` py\nimport click\n\n\n@click.group()\ndef foo():\n    pass\n\n\n@foo.group()\ndef relatively_long():\n    pass\n\n\n@relatively_long.command()\n@click.argument('first')\n@click.argument('second')\n@click.argument('longish')\n@click.argument('alsolong')\ndef example():\n    pass\n\n\nfoo()\n```\n"
+      },
+      {
+        "number": 3362,
+        "title": "`HelpFormatter.write_usage` breaks options at a hyphen",
+        "body": "If an option containing a hyphen in its name is printed at the line break limit, it\u2019s broken at the hyphen.\n\n### Reproduction\n\n```python\nimport click\n\noptions = [\n    \"--enable-verbose-logging\",\n    \"--output-file-path\",\n    \"--max-retry-count\",\n    \"--disable-cache-mode\",\n    \"--config-file-location\",\n    \"--user-auth-token\",\n    \"--auto-update-interval\",\n    \"--force-overwrite-existing\",\n    \"--network-timeout-seconds\",\n    \"--debug-trace-enabled\",\n]\n\nf = click.HelpFormatter(width=65)\nf.write_usage(\"program\", \" \".join(options))\nprint(f.getvalue())\n```\n\n### Expected output\n```\nUsage: program --enable-verbose-logging --output-file-path\n               --max-retry-count --disable-cache-mode\n               --config-file-location --user-auth-token\n               --auto-update-interval --force-overwrite-existing\n               --network-timeout-seconds --debug-trace-enabled\n```\n\n### Actual output\n```\nUsage: program --enable-verbose-logging --output-file-path --max-\n               retry-count --disable-cache-mode --config-file-\n               location --user-auth-token --auto-update-interval\n               --force-overwrite-existing --network-timeout-\n               seconds --debug-trace-enabled\n```\n\n### Environment\n\n- Python version: 3.12.3\n- Click version: 8.3.1\n\n### Additional information\n\n#### `width` option\n\nThis also happens without specifying `width`. The `width` option is altered in the example to make the issue more frequent.\n\n#### Relevance to other use cases\n\nThis may likely only affect:\n\n- direct users of `click.HelpFormatter`,\n- users of `click.argument` with custom `metavar` containing hyphens. \n\nOn the other hand, `click` prints `[OPTIONS]` instead of listing individual options on the usage line and uses underscores instead of hyphens in argument names (unless specifying `metavar`).\n\n#### Cause\n\nI looked into the code and found that `textwrap.TextWrapper` is used under the hood, which has the [`break_on_hyphens`](https://docs.python.org/3/library/textwrap.html#textwrap.TextWrapper.break_on_hyphens) option. However, there is no option for the `click` user to influence this, apart from reimplementing `HelpFormatter.write_usage` (in a subclass) and `wrap_text`."
+      }
+    ],
+    "files": [
+      "src/click/_textwrap.py",
+      "src/click/formatting.py"
+    ]
+  },
+  {
+    "pr": 3896,
+    "merged": "2026-11-06T17:50:07Z",
+    "base": "ac0e297ec2d7d78455a7d18ce306996e668c4a85",
+    "issues": [
+      {
+        "number": 2110,
+        "title": "`testing.CliRunner.invoke` cannot pass `color` for Context instantiation",
+        "body": "## TL;DR\r\n\r\n[`click.testing.CliRunner.invoke`](https://click.palletsprojects.com/en/8.0.x/api/?highlight=color#click.testing.CliRunner.invoke) and [`click.Context`](https://click.palletsprojects.com/en/8.0.x/api/?highlight=color#click.Context) signatures shares a common `color` parameter.\r\n\r\nSo [when the former call the later](https://github.com/pallets/click/blob/0c85d80b07742b9f9ed4d583d694c37fce1d1292/src/click/testing.py#L408) via [`click.BaseCommand.main`](https://click.palletsprojects.com/en/8.0.x/api/?highlight=extra#click.BaseCommand.main), that command's `main()` cannot get a `color` parameter in its `**extra` (because it has been consumed by `click.testing.CliRunner.invoke`).\r\n\r\n## Description\r\n\r\nI'm in the middle of developing a set of extensions for Click under the name [`click-extra`](https://github.com/kdeldycke/click-extra). It involves a lot of colouring helpers. In my testing suite I need to simulate a command that will end up having its default context's `color` property initialized to user's liking.\r\n\r\nFor that I need the `**extra` dictionnary of [`click.testing.CliRunner.invoke`](https://click.palletsprojects.com/en/8.0.x/api/?highlight=color#click.testing.CliRunner.invoke) to contain a `\"color\": \"my_custom_value\"` item. The problem is that `invoke()` method redefine itself the `color` property. Which means its signature consume my default value and is never appended to the `**extra` dictionary of the original command's `main()` call.\r\n\r\n## Current behavior\r\n\r\nThe current implementation allows for the `invoke` command to specify the color rendering of the output:\r\n\r\n```python\r\nimport click\r\nfrom click.testing import CliRunner\r\n\r\n\r\nrunner = CliRunner()\r\n\r\n\r\n@click.command()\r\n@click.pass_context\r\ndef my_cli(ctx):\r\n    click.echo(click.style(\"It works!\", fg=\"blue\"))\r\n    click.echo(f\"Context.color = {ctx.color!r}\")\r\n\r\n\r\ndef test_vanilla_invokation():\r\n\r\n    # Default invokation strip colors, no context influence.\r\n    result = runner.invoke(my_cli)\r\n    assert result.exit_code == 0\r\n    assert \"It works!\" in result.output\r\n    assert \"Context.color = None\" in result.output\r\n\r\n    # Force results to strip colors, no context influence.\r\n    result = runner.invoke(my_cli, color=False)\r\n    assert result.exit_code == 0\r\n    assert \"It works!\" in result.output\r\n    assert \"Context.color = None\" in result.output\r\n\r\n    # Force results to keep colors, no context influence.\r\n    result = runner.invoke(my_cli, color=True)\r\n    assert result.exit_code == 0\r\n    assert \"\\x1b[34mIt works!\\x1b[0m\" in result.output\r\n    assert \"Context.color = None\" in result.output\r\n```\r\n\r\nNotice how it does not have any influence on the command's context.\r\n\r\n## Expected behavior\r\n\r\nI'm looking to have an influence on the command context. Here is what I expect `invoke()` would allow me to do:\r\n\r\n```python\r\ndef test_context_color_initialization():\r\n\r\n    extra = {\"color\": \"my_custom_value\"}\r\n\r\n    # Default invokation strip colors, no context influence.\r\n    result = runner.invoke(my_cli, **extra)\r\n    assert result.exit_code == 0\r\n    assert \"It works!\" in result.output\r\n    assert \"Context.color = None\" in result.output\r\n\r\n    # Force results to strip colors, no context influence.\r\n    result = runner.invoke(my_cli, color=False, **extra)\r\n    assert result.exit_code == 0\r\n    assert \"It works!\" in result.output\r\n    assert \"Context.color = 'my_custom_value'\" in result.output\r\n\r\n    # Force results to keep colors, no context influence.\r\n    result = runner.invoke(my_cli, color=True, **extra)\r\n    assert result.exit_code == 0\r\n    assert \"\\x1b[34mIt works!\\x1b[0m\" in result.output\r\n    assert \"Context.color = 'my_custom_value'\" in result.output\r\n```\r\n\r\nOf course it doesn't work as `invoke()` ends up with 2 values for `color`, and is thus unable to pass one of them in the form of `my_cli.main(color=\"my_custom_value\")` for context instanciation.\r\n\r\n## Environment\r\n\r\n- Python version:\r\n    ```shell-session\r\n    $ python\r\n    Python 3.9.7 (default, Oct 13 2021, 06:45:31) \r\n    [Clang 13.0.0 (clang-1300.0.29.3)] on darwin\r\n    ```\r\n\r\n- Click version:\r\n\r\n    ```shell-session\r\n    >>> import click\r\n    >>> click.__version__\r\n    '8.0.3'\r\n    ```"
+      }
+    ],
+    "files": [
+      "src/click/testing.py"
+    ]
+  },
+  {
+    "pr": 3858,
+    "merged": "2026-09-08T19:48:10Z",
+    "base": "7944461a80b780d060899c8835acab3c273a04a6",
+    "issues": [
+      {
+        "number": 3822,
+        "title": "`click.Path` should be generic on `path_type`",
+        "body": "Click 8.5.0 made `click.prompt` and `click.ParamType` generic, so the return type of `click.prompt` is now normally clever enough to reveal the actual type of the value as converted from raw input.\n\nHowever, `click.Path` has a `path_type` parameter to which the input is converted, but  that information is not reflected in the return type of `click.Path.convert`, so it's always typed as `str | bytes | os.PathLike[str]`, regardless of the value of `path_type`.\n\n```python\n# mre.py\nimport pathlib\n\nfrom typing_extensions import assert_type\n\nimport click\n\nmy_type = click.Path(file_okay=False, path_type=pathlib.Path)\npath = click.prompt(\"Enter a name\", type=my_type)\n\n# expected: pathlib.Path, actual: str | bytes | os.PathLike[str]\nassert_type(path, pathlib.Path)\n```\n\nI checked the above MRE with mypy and pyright, as well as ty for completeness, on a local clone of the repo @ `main`:\n\n```console\n$ uv run mypy mre.py\nmre.py:12: error: Expression is of type \"str | bytes | PathLike[str]\", not \"Path\"  [assert-type]\n    assert_type(path, pathlib.Path)\n    ^\nFound 1 error in 1 file (checked 1 source file)\n```\n\n```console\n$ uv run pyright mre.py\nWARNING: there is a new pyright version available (v1.1.408 -> v1.1.411).\nPlease install the new version or set PYRIGHT_PYTHON_FORCE_VERSION to `latest`\n\n/Users/edgarramirez/Contrib/pallets/click/mre.py\n  /Users/edgarramirez/Contrib/pallets/click/mre.py:12:13 - error: \"assert_type\" mismatch: expected \"Path\" but received \"str | bytes | PathLike[str]\" (reportAssertTypeFailure)\n1 error, 0 warnings, 0 informations\n```\n\n```console\n$ uv run ty check mre.py\nerror[type-assertion-failure]: Argument does not have asserted type `Path`\n  --> mre.py:12:1\n   |\n12 | assert_type(path, pathlib.Path)\n   | ^^^^^^^^^^^^----^^^^^^^^^^^^^^^\n   |             |\n   |             Inferred type is `str | bytes | PathLike[str]`\ninfo: `Path` and `str | bytes | PathLike[str]` are not equivalent types\n\nFound 1 diagnostic\n```\n\nI expect the return type of `click.prompt` to match the `path_type` value passed to `click.Path`.\n\nEnvironment:\n\n- Python version: 3.14\n- Click version: 8.5.0\n"
+      }
+    ],
+    "files": [
+      "src/click/types.py"
+    ]
+  },
+  {
+    "pr": 3818,
+    "merged": "2026-08-31T23:42:24Z",
+    "base": "cbb5b2df1ee3492115f8c2ee5cbb09e2271fc714",
+    "issues": [
+      {
+        "number": 3802,
+        "title": "`KeyboardInterrupt` during `click.prompt()` can race",
+        "body": "## Bug\n\nWhen a user uses Ctrl-C during `click.prompt()`, this may cause an unhandled exception. Seen during CI on an Ubuntu 22.04 arm github runner. The same test on Ubuntu 22.04 x64, macOS arm, Windows x64/arm succeeded. This is likely to be a race that doesn't pop up every time\n\n```\n    | --- tty: Ctrl+C aborts at a prompt ---\n    | spawn /home/runner/work/ethstaker-deposit-cli/ethstaker-deposit-cli/ethstaker_deposit-cli-c082a10-linux-arm64/deposit --language english --ignore_connectivity generate-mnemonic\n    | Please choose the language of the mnemonic word list [1. \u7b80\u4f53\u4e2d\u6587, 2. \u7e41\u9ad4\u4e2d\u6587, 3. \u010de\u0161tina, 4. English, 5. Fran\u00e7ais, 6. Italiano, 7. \u65e5\u672c\u8a9e, 8. \ud55c\uad6d\uc5b4, 9. Portugu\u00eas, 10. Espa\u00f1ol]:  [english]: ^CTraceback (most recent call last):\n    |   File \"click/core.py\", line 1490, in main\n    |   File \"click/core.py\", line 1968, in invoke\n    |   File \"click/core.py\", line 1300, in make_context\n    |   File \"click/core.py\", line 1311, in parse_args\n    |   File \"click/core.py\", line 2686, in handle_parse_result\n    |   File \"click/core.py\", line 3508, in consume_value\n    |   File \"ethstaker_deposit/utils/click.py\", line 62, in prompt_for_value\n    |   File \"click/core.py\", line 3372, in prompt_for_value\n    |   File \"click/termui.py\", line 218, in prompt\n    |   File \"click/termui.py\", line 201, in prompt_func\n    | click.exceptions.Abort\n    | \n    | During handling of the above exception, another exception occurred:\n    | \n    | Traceback (most recent call last):\n    |   File \"deposit.py\", line 128, in <module>\n    |   File \"deposit.py\", line 121, in run\n    |   File \"click/core.py\", line 1569, in __call__\n    |   File \"click/core.py\", line 1532, in main\n    |   File \"click/utils.py\", line 337, in echo\n    |   File \"click/_compat.py\", line 509, in should_strip_ansi\n    |   File \"click/_compat.py\", line 578, in isatty\n    | KeyboardInterrupt\n    | [PYI-3853:ERROR] Failed to execute script 'deposit' due to unhandled exception!\n    | \n    | [TEST FAIL] Unexpected EOF while waiting for: Aborted\n```\n\n## Replication\n\nProbably a `click.prompt()` with Ctrl-C on a slower machine, run often enough to eventually trigger this race condition. In our case it was the free github `ubuntu-22.04-arm` runner.\n\n## Expected\n\nclick handles the KeyboardInterrupt exception gracefully, regardless of timing or architecture.\n\nEnvironment:\n\n- Python version: 3.14\n- Click version: 8.4.2\n"
+      }
+    ],
+    "files": [
+      "src/click/core.py"
+    ]
+  },
+  {
+    "pr": 3781,
+    "merged": "2026-08-20T02:50:20Z",
+    "base": "2103e157683c5e4cadc8ee1838df526a54bde9a4",
+    "issues": [
+      {
+        "number": 2869,
+        "title": "Support pathlib.Path in edit filename",
+        "body": "Would you welcome a PR to avoid this?\n\n```\nArgument of type \"Path\" cannot be assigned to parameter \"filename\" of type \"str | None\" in function \"edit\"\n  Type \"Path\" is not assignable to type \"str | None\"\n    \"Path\" is not assignable to \"str\"\n    \"Path\" is not assignable to \"None\"Pylance[reportArgumentType](https://github.com/microsoft/pyright/blob/main/docs/configuration.md#reportArgumentType)\n```\n\nEasy workaround with:\n```py\nclick.edit(filename=str(export_common.path))\n```\n\nbut would be nice if didn't need `str`."
+      }
+    ],
+    "files": [
+      "src/click/_termui_impl.py",
+      "src/click/termui.py"
+    ]
+  },
+  {
+    "pr": 3780,
+    "merged": "2026-08-29T04:45:56Z",
+    "base": "420c8fb44eeadb537cae69d2fee3796e808558dd",
+    "issues": [
+      {
+        "number": 2582,
+        "title": "The `edit` utility does not work on Windows for Visual Studio Code",
+        "body": "A new editor tab opens with the temporary file but the file is immediately deleted. To reproduce:\r\n\r\n1. Install Visual Studio Code\r\n2. Set the `EDITOR` environment variable to `code`\r\n\r\nEnvironment:\r\n\r\n- Python version: 3.11\r\n- Click version: 8.1.6\r\n"
+      }
+    ],
+    "files": [
+      "src/click/termui.py"
+    ]
+  },
+  {
+    "pr": 3777,
+    "merged": "2026-08-19T15:20:27Z",
+    "base": "61b69e967e525bd502f5bf42def4d551e761fe0e",
+    "issues": [
+      {
+        "number": 3416,
+        "title": "_pipepager mis-detects raw-mode flag, enabling color from any 'r'/'R' substring in $LESS or filename args",
+        "body": "## Summary\n\n`_pipepager` in `src/click/_termui_impl.py` mis-detects whether the user requested raw control characters (`-r`/`-R`) when deciding to enable colored output. Two distinct bugs combine in the same expression (lines ~488\u2013493):\n\n```python\nless_flags = f\"{os.environ.get('LESS', '')}{' '.join(cmd_params)}\"\nif not less_flags:\n    env[\"LESS\"] = \"-R\"\n    color = True\nelif \"r\" in less_flags or \"R\" in less_flags:\n    color = True\n```\n\n### Bug 1 \u2014 substring check yields false positives\n\n`\"r\" in less_flags` matches **any** occurrence of the letter `r`/`R` in either the env var or the CLI args, not just the `-r`/`-R` flag. Concretely:\n\n- `pager.echo_via_pager(..., color=None)` invoked while `$PAGER=\"less\"` and the user runs `less README.md` \u2192 enables color (because `README.md` contains `R`).\n- `$LESS=\"--prompt=resume\"` (a documented `less` option) \u2192 enables color.\n- `$LESS=\"--mouse\"` plus `less requirements.txt` \u2192 enables color (filename contains `r`).\n\n### Bug 2 \u2014 env var and CLI args are concatenated without a separator\n\nThe expression `f\"{os.environ.get('LESS', '')}{' '.join(cmd_params)}\"` joins the env value and the args with no boundary character, so neither half can be parsed back out for any subsequent decision. It also means a value spanning the join (e.g. `$LESS=\"-X\"` plus `cmd_params=[\"README.md\"]`) yields `\"-XREADME.md\"`, where `R` from the filename is treated as if it came from `$LESS`.\n\nThe intent appears to be: **inspect parsed flags from both sources**, not substring-match an unstructured concatenation.\n\n## Reproduction\n\nSave as `reproduce_pager_bugs.py` at the click repo root and run with `python3 reproduce_pager_bugs.py`. It monkey-patches `subprocess.Popen` so no real pager is launched, then drives `_pipepager(cmd_parts, color=None)` and reports the resolved `color` value.\n\n```python\n\"\"\"Reproduction for two bugs in click/_termui_impl.py::_pipepager around line 488.\"\"\"\n\nimport os, sys, subprocess\nfrom unittest.mock import patch\nfrom io import BytesIO\n\nsys.path.insert(0, os.path.join(os.path.dirname(__file__), \"src\"))\nfrom click._termui_impl import _pipepager\n\n\nclass FakePopen:\n    def __init__(self, argv, *, env=None, **kw):\n        self.argv, self.env, self.stdin = argv, env, BytesIO()\n    def communicate(self): return (b\"\", b\"\")\n    def wait(self): return 0\n    def terminate(self): pass\n\n\ndef run_case(label, cmd_parts, less_env=None):\n    saved = os.environ.get(\"LESS\")\n    if less_env is None: os.environ.pop(\"LESS\", None)\n    else: os.environ[\"LESS\"] = less_env\n    try:\n        with patch.object(subprocess, \"Popen\", FakePopen):\n            with _pipepager(cmd_parts, color=None) as (_s, _e, color):\n                pass\n            print(f\"  {label}: cmd_parts={cmd_parts!r} $LESS={less_env!r} -> color={color!r}\")\n    finally:\n        if saved is None: os.environ.pop(\"LESS\", None)\n        else: os.environ[\"LESS\"] = saved\n\n\nimport shutil\nif not shutil.which(\"less\"):\n    print(\"less(1) not on PATH; skipping.\")\n    sys.exit(0)\n\nprint(\"=== Expected color=False (filename, not -R flag) ===\")\nrun_case(\"less README.md\", [\"less\", \"README.md\"])\nrun_case(\"less requirements.txt\", [\"less\", \"requirements.txt\"])\n\nprint(\"\\n=== Expected color=False ($LESS used for unrelated option) ===\")\nrun_case(\"less, $LESS=--prompt=resume\", [\"less\"], less_env=\"--prompt=resume\")\n\nprint(\"\\n=== Controls (already correct) ===\")\nrun_case(\"less -X\", [\"less\", \"-X\"])\nrun_case(\"less -R\", [\"less\", \"-R\"])\n```\n\n### Output on current `main` (`fc6c7c47`):\n\n```\n=== Expected color=False (filename, not -R flag) ===\n  less README.md: cmd_parts=['less', 'README.md'] $LESS=None -> color=True\n  less requirements.txt: cmd_parts=['less', 'requirements.txt'] $LESS=None -> color=True\n\n=== Expected color=False ($LESS used for unrelated option) ===\n  less, $LESS=--prompt=resume: cmd_parts=['less'] $LESS='--prompt=resume' -> color=True\n\n=== Controls (already correct) ===\n  less -X: cmd_parts=['less', '-X'] $LESS=None -> color=False\n  less -R: cmd_parts=['less', '-R'] $LESS=None -> color=True\n```\n\nThe first three cases should report `color=False` and instead report `True`.\n\n## Impact\n\nClick writes ANSI escapes to the pager whenever this triggers. With `less` being invoked in a default mode (no `-R`/`-r`), those escapes display as literal `^[[31m...` sequences instead of color, making output noisier than no-color mode would be. Severity is low (cosmetic), but the bug is silent and triggers in very ordinary invocations like `cli --help | less README.md`-style flows or any `$PAGER` setup that includes a path with an `r`.\n\n## Suggested fix\n\nInspect parsed tokens from both sources, not a concatenated substring. Roughly:\n\n```python\ndef _less_uses_raw_mode(less_env: str, cmd_params: list[str]) -> bool:\n    import shlex\n    tokens = shlex.split(less_env) + cmd_params\n    for tok in tokens:\n        # Only short-flag bundles like -R, -rX, -XrY count; long options\n        # and filenames do not.\n        if tok.startswith(\"-\") and not tok.startswith(\"--\") and len(tok) > 1:\n            if \"r\" in tok[1:] or \"R\" in tok[1:]:\n                return True\n    return False\n```\n\nThe two empty-input cases (no `$LESS` and no `cmd_params`) keep the existing behavior of injecting `LESS=-R` and enabling color.\n\nI'm happy to send a PR with the fix + a regression test mirroring the reproduction above if that's welcome.\n\n## Environment\n\n- Click: current `main` at commit `fc6c7c47`\n- Python: 3.14.4\n- macOS 14, `less` from system path\n"
+      },
+      {
+        "number": 3417,
+        "title": "_pipepager mis-detects raw-mode flag, enabling color from any 'r'/'R' substring in $LESS or filename args",
+        "body": "## Summary\n\n`_pipepager` in `src/click/_termui_impl.py` mis-detects whether the user requested raw control characters (`-r`/`-R`) when deciding to enable colored output. Two distinct bugs combine in the same expression (lines ~488\u2013493):\n\n```python\nless_flags = f\"{os.environ.get('LESS', '')}{' '.join(cmd_params)}\"\nif not less_flags:\n    env[\"LESS\"] = \"-R\"\n    color = True\nelif \"r\" in less_flags or \"R\" in less_flags:\n    color = True\n```\n\n### Bug 1 \u2014 substring check yields false positives\n\n`\"r\" in less_flags` matches **any** occurrence of the letter `r`/`R` in either the env var or the CLI args, not just the `-r`/`-R` flag. Concretely:\n\n- `pager.echo_via_pager(..., color=None)` invoked while `$PAGER=\"less\"` and the user runs `less README.md` \u2192 enables color (because `README.md` contains `R`).\n- `$LESS=\"--prompt=resume\"` (a documented `less` option) \u2192 enables color.\n- `$LESS=\"--mouse\"` plus `less requirements.txt` \u2192 enables color (filename contains `r`).\n\n### Bug 2 \u2014 env var and CLI args are concatenated without a separator\n\nThe expression `f\"{os.environ.get('LESS', '')}{' '.join(cmd_params)}\"` joins the env value and the args with no boundary character, so neither half can be parsed back out for any subsequent decision. It also means a value spanning the join (e.g. `$LESS=\"-X\"` plus `cmd_params=[\"README.md\"]`) yields `\"-XREADME.md\"`, where `R` from the filename is treated as if it came from `$LESS`.\n\nThe intent appears to be: **inspect parsed flags from both sources**, not substring-match an unstructured concatenation.\n\n## Reproduction\n\nSave as `reproduce_pager_bugs.py` at the click repo root and run with `python3 reproduce_pager_bugs.py`. It monkey-patches `subprocess.Popen` so no real pager is launched, then drives `_pipepager(cmd_parts, color=None)` and reports the resolved `color` value.\n\n```python\n\"\"\"Reproduction for two bugs in click/_termui_impl.py::_pipepager around line 488.\"\"\"\n\nimport os, sys, subprocess\nfrom unittest.mock import patch\nfrom io import BytesIO\n\nsys.path.insert(0, os.path.join(os.path.dirname(__file__), \"src\"))\nfrom click._termui_impl import _pipepager\n\n\nclass FakePopen:\n    def __init__(self, argv, *, env=None, **kw):\n        self.argv, self.env, self.stdin = argv, env, BytesIO()\n    def communicate(self): return (b\"\", b\"\")\n    def wait(self): return 0\n    def terminate(self): pass\n\n\ndef run_case(label, cmd_parts, less_env=None):\n    saved = os.environ.get(\"LESS\")\n    if less_env is None: os.environ.pop(\"LESS\", None)\n    else: os.environ[\"LESS\"] = less_env\n    try:\n        with patch.object(subprocess, \"Popen\", FakePopen):\n            with _pipepager(cmd_parts, color=None) as (_s, _e, color):\n                pass\n            print(f\"  {label}: cmd_parts={cmd_parts!r} $LESS={less_env!r} -> color={color!r}\")\n    finally:\n        if saved is None: os.environ.pop(\"LESS\", None)\n        else: os.environ[\"LESS\"] = saved\n\n\nimport shutil\nif not shutil.which(\"less\"):\n    print(\"less(1) not on PATH; skipping.\")\n    sys.exit(0)\n\nprint(\"=== Expected color=False (filename, not -R flag) ===\")\nrun_case(\"less README.md\", [\"less\", \"README.md\"])\nrun_case(\"less requirements.txt\", [\"less\", \"requirements.txt\"])\n\nprint(\"\\n=== Expected color=False ($LESS used for unrelated option) ===\")\nrun_case(\"less, $LESS=--prompt=resume\", [\"less\"], less_env=\"--prompt=resume\")\n\nprint(\"\\n=== Controls (already correct) ===\")\nrun_case(\"less -X\", [\"less\", \"-X\"])\nrun_case(\"less -R\", [\"less\", \"-R\"])\n```\n\n### Output on current `main` (`fc6c7c47`):\n\n```\n=== Expected color=False (filename, not -R flag) ===\n  less README.md: cmd_parts=['less', 'README.md'] $LESS=None -> color=True\n  less requirements.txt: cmd_parts=['less', 'requirements.txt'] $LESS=None -> color=True\n\n=== Expected color=False ($LESS used for unrelated option) ===\n  less, $LESS=--prompt=resume: cmd_parts=['less'] $LESS='--prompt=resume' -> color=True\n\n=== Controls (already correct) ===\n  less -X: cmd_parts=['less', '-X'] $LESS=None -> color=False\n  less -R: cmd_parts=['less', '-R'] $LESS=None -> color=True\n```\n\nThe first three cases should report `color=False` and instead report `True`.\n\n## Impact\n\nClick writes ANSI escapes to the pager whenever this triggers. With `less` being invoked in a default mode (no `-R`/`-r`), those escapes display as literal `^[[31m...` sequences instead of color, making output noisier than no-color mode would be. Severity is low (cosmetic), but the bug is silent and triggers in very ordinary invocations like `cli --help | less README.md`-style flows or any `$PAGER` setup that includes a path with an `r`.\n\n## Suggested fix\n\nInspect parsed tokens from both sources, not a concatenated substring. Roughly:\n\n```python\ndef _less_uses_raw_mode(less_env: str, cmd_params: list[str]) -> bool:\n    import shlex\n    tokens = shlex.split(less_env) + cmd_params\n    for tok in tokens:\n        # Only short-flag bundles like -R, -rX, -XrY count; long options\n        # and filenames do not.\n        if tok.startswith(\"-\") and not tok.startswith(\"--\") and len(tok) > 1:\n            if \"r\" in tok[1:] or \"R\" in tok[1:]:\n                return True\n    return False\n```\n\nThe two empty-input cases (no `$LESS` and no `cmd_params`) keep the existing behavior of injecting `LESS=-R` and enabling color.\n\nI'm happy to send a PR with the fix + a regression test mirroring the reproduction above if that's welcome.\n\n## Environment\n\n- Click: current `main` at commit `fc6c7c47`\n- Python: 3.14.4\n- macOS 14, `less` from system path\n"
+      }
+    ],
+    "files": [
+      "src/click/_termui_impl.py"
+    ]
+  },
+  {
+    "pr": 3769,
+    "merged": "2026-08-15T17:56:58Z",
+    "base": "8b44edfff7d9a6c895fa804148c16b3a0bc9efb5",
+    "issues": [
+      {
+        "number": 3571,
+        "title": "`click.progressbar` doesn't show full completion when using `show_pos=True` combined with `update_min_steps`",
+        "body": "Using a `click.progressbar` with:\n- `update_min_steps` which isn't a divisor of `length`\n- `show_pos=True`\n\nwon't show full completion at the end. This can be reproduced as follows:\n\n```python\nimport time\n\nimport click\n\nwith click.progressbar(\n    range(20),\n    show_pos=True,\n    update_min_steps=7,\n) as bar:\n    for i in bar:\n        time.sleep(0.1)\n```\n\nwith (final) output in the terminal\n\n```text\n  [####################################]  14/20          \n```\n\n**Expected behaviour**: I had expected the output to show `20/20` at the end.\nThis would be consistent with the default percentage formatting, as can be seen by commenting the line `show_pos=True` and re-running the reproduction:\n\n```text\n  [####################################]  100%          \n```\n\nEnvironment:\n\n- Python version: tested with 3.12.3 and 3.14.3\n- Click version: 8.4.1\n"
+      }
+    ],
+    "files": [
+      "src/click/_termui_impl.py"
+    ]
+  },
+  {
+    "pr": 3764,
+    "merged": "2026-08-16T23:40:03Z",
+    "base": "150d1071d69c5cdad7de78590013ffe56cf9e3bb",
+    "issues": [
+      {
+        "number": 3731,
+        "title": "echo_via_pager on Windows fails with WinError 32, masking a TypeError from writing str to a binary temp file (8.4.0 regression)",
+        "body": "On Windows, `click.echo_via_pager()` fails with a `PermissionError: [WinError 32]` naming a temp file. The reported error is cleanup noise masking the real one: a `TypeError` from writing `str` into a binary-mode temp file.\n\nRegression introduced in 8.4.0 by the `get_pager_file` / `_pager_contextmanager` rewrite. Reproduced on 8.4.0, 8.4.1, 8.4.2, and the code shape is unchanged on `main`.\n\nWindows-only. `_pipepager`'s `Popen(..., text=True).stdin` is a `TextIOWrapper` with a real `.buffer`, so POSIX takes a different path and is unaffected.\n\n### Cause\n\n`_tempfilepager` yields a `NamedTemporaryFile(mode=\"wb\")` to the caller:\n\n```python\nf = tempfile.NamedTemporaryFile(mode=\"wb\", delete=False)\ntry:\n    yield t.cast(t.BinaryIO, f), encoding, color\n```\n\n`get_pager_file` then decides whether to wrap it for text writes:\n\n```python\nif _has_binary_buffer(stream):\n    wrapper = MaybeStripAnsi(stream.buffer, color=color, encoding=encoding)\n    stream = wrapper\n```\n\n`_has_binary_buffer` is `getattr(stream, \"buffer\", None) is not None`. A `NamedTemporaryFile` returns a `_TemporaryFileWrapper`, which has **no** `.buffer` attribute, so the check is False and the text wrapper is never installed. `echo_via_pager` then writes `str` directly to a binary handle:\n\n```\nTypeError: a bytes-like object is required, not 'str'\n```\n\nThat exception unwinds into `_tempfilepager`'s cleanup:\n\n```python\nfinally:\n    os.unlink(f.name)\n```\n\nThe handle is still open in the same process, and Windows will not unlink an open file, so `PermissionError` replaces the `TypeError` and becomes the only thing the user sees. Anyone hitting this will reasonably suspect antivirus or file locking rather than a type error.\n\nSide effect of the same masking: when the paging path *does* succeed the file is closed first, so the `finally` is only reachable in a broken state.\n\n### Reproduction\n\nNeeds a tty on stdin/stdout to reach `_tempfilepager`, so this forces the branch to stay runnable under captured stdio:\n\n```python\nimport click\nfrom click import _termui_impl as ti\n\nti.isatty = lambda stream: True\nti.WIN = True\n\nclick.echo_via_pager(f\"line {i}\\n\" for i in range(50))\n```\n\n```\n  File \"click/termui.py\", line 346, in echo_via_pager\n    with get_pager_file(color=color) as pager:\n  File \"click/_termui_impl.py\", line 633, in _tempfilepager\n    os.unlink(f.name)\nPermissionError: [WinError 32] The process cannot access the file because it is being used by another process: 'C:\\...\\Temp\\tmpsswp_chu'\n```\n\nOn a real Windows terminal, no monkeypatching needed \u2014 any output taller than the window reproduces it. Surfacing the masked error:\n\n```python\nfrom click import _termui_impl as ti\ngen = ti._tempfilepager([\"cat\"], color=False)\nf, enc, color = gen.__enter__()\nf.write(\"line\\n\")   # TypeError: a bytes-like object is required, not 'str'\n```\n\n### Downstream impact\n\nFound via [mycli](https://github.com/dbcli/mycli) 2.7.0, which pins `click~=8.4.2` and calls `echo_via_pager` whenever query output exceeds the terminal. Any `SHOW TABLES` on a database with more tables than terminal rows dies with WinError 32. Pinning `click==8.3.3` is a clean workaround, since the pre-8.4 `_tempfilepager` buffered and encoded internally rather than yielding the handle.\n\n### Suggested fix\n\nWrap the temp file so it both accepts `str` and satisfies the `.buffer` check, and close before unlinking:\n\n```diff\n-    f = tempfile.NamedTemporaryFile(mode=\"wb\", delete=False)\n+    raw = tempfile.NamedTemporaryFile(mode=\"wb\", delete=False)\n+    filename = raw.name\n+    f = io.TextIOWrapper(raw, encoding=encoding)\n     try:\n-        yield t.cast(t.BinaryIO, f), encoding, color\n-        f.flush()\n-        f.close()\n-        subprocess.call([str(cmd_path), f.name])\n+        yield f, encoding, color\n+        f.flush()\n+        f.close()\n+        subprocess.call([str(cmd_path), filename])\n     finally:\n-        os.unlink(f.name)\n+        if not f.closed:\n+            f.close()\n+        os.unlink(filename)\n```\n\nCapturing `filename` up front matters because `f.name` is not reachable through the wrapper the same way. Guarding `f.close()` in the `finally` is what stops a mid-write exception from turning into WinError 32 and hiding itself.\n\nVerified locally: `str` writes are accepted, the pager subprocess receives the content, and the unlink succeeds.\n\nTwo alternatives if you'd rather not change the yielded type:\n\n- Have `_has_binary_buffer` also accept objects exposing a `file` attribute (`_TemporaryFileWrapper.file`), keeping the yield binary.\n- Use `tempfile.mkstemp()` + `open(filename, \"w\", encoding=...)`, which sidesteps the wrapper class entirely.\n\n### Environment\n\n- Windows 11, Python 3.11\n- click 8.4.0 / 8.4.1 / 8.4.2 all affected; 8.3.3 not affected\n- `PAGER` unset and set to `less` both reproduce; `less` present on PATH\n"
+      },
+      {
+        "number": 3732,
+        "title": "echo_via_pager broken on Windows since 8.4.0",
+        "body": "Since the 8.4.0 pager rewrite, echo_via_pager on Windows dies with PermissionError WinError 32. Real cause: the temp file _tempfilepager yields has no .buffer, so str gets written to a binary handle (TypeError), then the finally tries to unlink the still-open file and Windows refuses. 8.3.3 works.\n"
+      },
+      {
+        "number": 3740,
+        "title": "[Bug] On Windows, get_pager_file returns a typing.BinaryIO object NOT typing.TextIO",
+        "body": "Inside `src/click/_termui_impl.py`, the function `get_pager_file` delegates the creation of a tempfile to `_tempfilepager`, which returns a `BinaryIO` object of the opened file:\n\n```python\nf = tempfile.NamedTemporaryFile(mode=\"wb\", delete=False)\ntry:\n    yield t.cast(t.BinaryIO, f), encoding, color\n...\n```\nWhich is called by _pager_contextmanager in\n```python\n...\nif pager_cmd_parts:\n        if WIN:\n            return _tempfilepager(pager_cmd_parts, color)\n        return _pipepager(pager_cmd_parts, color)\n...\n    if WIN or sys.platform.startswith(\"os2\"):\n        return _tempfilepager([\"more\"], color)\n    return _pipepager([\"less\"], color)\n```\nIn the end `get_pager_file`\n```python\ndef get_pager_file(color: bool | None = None) -> t.Generator[t.TextIO, None, None]:\n    ...\n    with _pager_contextmanager(color=color) as (stream, encoding, color):\n    # Split streams by capabilities rather than the abstract TextIO /\n    # BinaryIO annotations: buffered text streams can be unwrapped to bytes,\n    # while other streams are yielded as-is.\n    wrapper: MaybeStripAnsi | None = None\n        if _has_binary_buffer(stream):\n            # Text stream backed by a binary buffer.\n            wrapper = MaybeStripAnsi(stream.buffer, color=color, encoding=encoding)\n            stream = wrapper\n        try:\n            # Narrow the BinaryIO | TextIO union that _pager_contextmanager\n            # yields; the caller writes text to the pager.\n            yield t.cast(t.TextIO, stream)\n        ...\n```\nIn the above `yield t.cast(t.TextIO, stream)` stream object will be `BinaryIO`, contradicting the `TextIO` annotation of the return value, all because it was created with the mode `\"wb\"` earlier.\n\nThen if a caller tries: `stream.write(\"some text\")` it will raise an exception:\n`TypeError: a bytes-like object is required, not 'str'`\n\nFIX:\nIn `_tempfilepager`, create the temp file with `mode='w'`\n```python\nf = tempfile.NamedTemporaryFile(mode=\"w\", delete=False)\n```\nI went ahead and created a pull request:\nhttps://github.com/pallets/click/pull/3739"
+      }
+    ],
+    "files": [
+      "src/click/_termui_impl.py"
+    ]
+  },
+  {
+    "pr": 3739,
+    "merged": "2026-08-14T18:51:52Z",
+    "base": "9c4dfdaebe0e6b2aabc566eb81f6f10eb5cd6ea1",
+    "issues": [
+      {
+        "number": 3731,
+        "title": "echo_via_pager on Windows fails with WinError 32, masking a TypeError from writing str to a binary temp file (8.4.0 regression)",
+        "body": "On Windows, `click.echo_via_pager()` fails with a `PermissionError: [WinError 32]` naming a temp file. The reported error is cleanup noise masking the real one: a `TypeError` from writing `str` into a binary-mode temp file.\n\nRegression introduced in 8.4.0 by the `get_pager_file` / `_pager_contextmanager` rewrite. Reproduced on 8.4.0, 8.4.1, 8.4.2, and the code shape is unchanged on `main`.\n\nWindows-only. `_pipepager`'s `Popen(..., text=True).stdin` is a `TextIOWrapper` with a real `.buffer`, so POSIX takes a different path and is unaffected.\n\n### Cause\n\n`_tempfilepager` yields a `NamedTemporaryFile(mode=\"wb\")` to the caller:\n\n```python\nf = tempfile.NamedTemporaryFile(mode=\"wb\", delete=False)\ntry:\n    yield t.cast(t.BinaryIO, f), encoding, color\n```\n\n`get_pager_file` then decides whether to wrap it for text writes:\n\n```python\nif _has_binary_buffer(stream):\n    wrapper = MaybeStripAnsi(stream.buffer, color=color, encoding=encoding)\n    stream = wrapper\n```\n\n`_has_binary_buffer` is `getattr(stream, \"buffer\", None) is not None`. A `NamedTemporaryFile` returns a `_TemporaryFileWrapper`, which has **no** `.buffer` attribute, so the check is False and the text wrapper is never installed. `echo_via_pager` then writes `str` directly to a binary handle:\n\n```\nTypeError: a bytes-like object is required, not 'str'\n```\n\nThat exception unwinds into `_tempfilepager`'s cleanup:\n\n```python\nfinally:\n    os.unlink(f.name)\n```\n\nThe handle is still open in the same process, and Windows will not unlink an open file, so `PermissionError` replaces the `TypeError` and becomes the only thing the user sees. Anyone hitting this will reasonably suspect antivirus or file locking rather than a type error.\n\nSide effect of the same masking: when the paging path *does* succeed the file is closed first, so the `finally` is only reachable in a broken state.\n\n### Reproduction\n\nNeeds a tty on stdin/stdout to reach `_tempfilepager`, so this forces the branch to stay runnable under captured stdio:\n\n```python\nimport click\nfrom click import _termui_impl as ti\n\nti.isatty = lambda stream: True\nti.WIN = True\n\nclick.echo_via_pager(f\"line {i}\\n\" for i in range(50))\n```\n\n```\n  File \"click/termui.py\", line 346, in echo_via_pager\n    with get_pager_file(color=color) as pager:\n  File \"click/_termui_impl.py\", line 633, in _tempfilepager\n    os.unlink(f.name)\nPermissionError: [WinError 32] The process cannot access the file because it is being used by another process: 'C:\\...\\Temp\\tmpsswp_chu'\n```\n\nOn a real Windows terminal, no monkeypatching needed \u2014 any output taller than the window reproduces it. Surfacing the masked error:\n\n```python\nfrom click import _termui_impl as ti\ngen = ti._tempfilepager([\"cat\"], color=False)\nf, enc, color = gen.__enter__()\nf.write(\"line\\n\")   # TypeError: a bytes-like object is required, not 'str'\n```\n\n### Downstream impact\n\nFound via [mycli](https://github.com/dbcli/mycli) 2.7.0, which pins `click~=8.4.2` and calls `echo_via_pager` whenever query output exceeds the terminal. Any `SHOW TABLES` on a database with more tables than terminal rows dies with WinError 32. Pinning `click==8.3.3` is a clean workaround, since the pre-8.4 `_tempfilepager` buffered and encoded internally rather than yielding the handle.\n\n### Suggested fix\n\nWrap the temp file so it both accepts `str` and satisfies the `.buffer` check, and close before unlinking:\n\n```diff\n-    f = tempfile.NamedTemporaryFile(mode=\"wb\", delete=False)\n+    raw = tempfile.NamedTemporaryFile(mode=\"wb\", delete=False)\n+    filename = raw.name\n+    f = io.TextIOWrapper(raw, encoding=encoding)\n     try:\n-        yield t.cast(t.BinaryIO, f), encoding, color\n-        f.flush()\n-        f.close()\n-        subprocess.call([str(cmd_path), f.name])\n+        yield f, encoding, color\n+        f.flush()\n+        f.close()\n+        subprocess.call([str(cmd_path), filename])\n     finally:\n-        os.unlink(f.name)\n+        if not f.closed:\n+            f.close()\n+        os.unlink(filename)\n```\n\nCapturing `filename` up front matters because `f.name` is not reachable through the wrapper the same way. Guarding `f.close()` in the `finally` is what stops a mid-write exception from turning into WinError 32 and hiding itself.\n\nVerified locally: `str` writes are accepted, the pager subprocess receives the content, and the unlink succeeds.\n\nTwo alternatives if you'd rather not change the yielded type:\n\n- Have `_has_binary_buffer` also accept objects exposing a `file` attribute (`_TemporaryFileWrapper.file`), keeping the yield binary.\n- Use `tempfile.mkstemp()` + `open(filename, \"w\", encoding=...)`, which sidesteps the wrapper class entirely.\n\n### Environment\n\n- Windows 11, Python 3.11\n- click 8.4.0 / 8.4.1 / 8.4.2 all affected; 8.3.3 not affected\n- `PAGER` unset and set to `less` both reproduce; `less` present on PATH\n"
+      },
+      {
+        "number": 3732,
+        "title": "echo_via_pager broken on Windows since 8.4.0",
+        "body": "Since the 8.4.0 pager rewrite, echo_via_pager on Windows dies with PermissionError WinError 32. Real cause: the temp file _tempfilepager yields has no .buffer, so str gets written to a binary handle (TypeError), then the finally tries to unlink the still-open file and Windows refuses. 8.3.3 works.\n"
+      },
+      {
+        "number": 3740,
+        "title": "[Bug] On Windows, get_pager_file returns a typing.BinaryIO object NOT typing.TextIO",
+        "body": "Inside `src/click/_termui_impl.py`, the function `get_pager_file` delegates the creation of a tempfile to `_tempfilepager`, which returns a `BinaryIO` object of the opened file:\n\n```python\nf = tempfile.NamedTemporaryFile(mode=\"wb\", delete=False)\ntry:\n    yield t.cast(t.BinaryIO, f), encoding, color\n...\n```\nWhich is called by _pager_contextmanager in\n```python\n...\nif pager_cmd_parts:\n        if WIN:\n            return _tempfilepager(pager_cmd_parts, color)\n        return _pipepager(pager_cmd_parts, color)\n...\n    if WIN or sys.platform.startswith(\"os2\"):\n        return _tempfilepager([\"more\"], color)\n    return _pipepager([\"less\"], color)\n```\nIn the end `get_pager_file`\n```python\ndef get_pager_file(color: bool | None = None) -> t.Generator[t.TextIO, None, None]:\n    ...\n    with _pager_contextmanager(color=color) as (stream, encoding, color):\n    # Split streams by capabilities rather than the abstract TextIO /\n    # BinaryIO annotations: buffered text streams can be unwrapped to bytes,\n    # while other streams are yielded as-is.\n    wrapper: MaybeStripAnsi | None = None\n        if _has_binary_buffer(stream):\n            # Text stream backed by a binary buffer.\n            wrapper = MaybeStripAnsi(stream.buffer, color=color, encoding=encoding)\n            stream = wrapper\n        try:\n            # Narrow the BinaryIO | TextIO union that _pager_contextmanager\n            # yields; the caller writes text to the pager.\n            yield t.cast(t.TextIO, stream)\n        ...\n```\nIn the above `yield t.cast(t.TextIO, stream)` stream object will be `BinaryIO`, contradicting the `TextIO` annotation of the return value, all because it was created with the mode `\"wb\"` earlier.\n\nThen if a caller tries: `stream.write(\"some text\")` it will raise an exception:\n`TypeError: a bytes-like object is required, not 'str'`\n\nFIX:\nIn `_tempfilepager`, create the temp file with `mode='w'`\n```python\nf = tempfile.NamedTemporaryFile(mode=\"w\", delete=False)\n```\nI went ahead and created a pull request:\nhttps://github.com/pallets/click/pull/3739"
+      }
+    ],
+    "files": [
+      "src/click/_termui_impl.py"
+    ]
+  },
+  {
+    "pr": 3704,
+    "merged": "2026-07-20T17:43:21Z",
+    "base": "333c28d79cd982990ee98eef61ec20ab1a4f38ba",
+    "issues": [
+      {
+        "number": 3501,
+        "title": "`isolated_filesystem()` is not thread safe",
+        "body": "This is a follow-up on https://github.com/pallets/click/issues/2899, to cover for @Rowlando13's concerns that `isolated_filesystem()` is not thread safe: https://github.com/pallets/click/issues/2899#issuecomment-2870786207"
+      },
+      {
+        "number": 3700,
+        "title": "Deprecate `isolated_filesystem()`",
+        "body": "As @davidism pointed out in https://github.com/pallets/click/issues/3123#issuecomment-3433922728 :\n\n> Nowadays you can also use `pytest` directly for this, or use with `tempfile.TemporaryDirectory()`. I don't think we'd add `isolated_filesystem` today, I think it was added before Python 3 and `pytest` were in common use.\n\nRelates to: https://github.com/pallets/click/issues/3501"
+      }
+    ],
+    "files": [
+      "src/click/testing.py"
+    ]
+  },
+  {
+    "pr": 3695,
+    "merged": "2026-07-17T19:24:58Z",
+    "base": "b551fe85714c906565303fae98136d7c72b252ea",
+    "issues": [
+      {
+        "number": 3099,
+        "title": "Make unimported utilities explicitely private",
+        "body": "This utilities are not imported in __init__:\n\n- LazyFile\n- KeepOpenFile\n- make_short_help\n- PacifyFlushWrapper\n- safecall\n\nIs that intentional?"
+      },
+      {
+        "number": 3481,
+        "title": "Remove Python 2 utilities and little used utilities",
+        "body": "Python2-centric utilities: \n\n- `get_binary_stream`\n- `get_text_stream`\n\nLittle used Utilities: \n\n- `wrap_text`\n- `getchar`\n\nIn the interest of making more time to focus on core click details, these utilities are planned to be deprecated in the next feature release, and removed from the public api in one after. If any of these are critical to your uses, please explain below, and we may consider other options. "
+      }
+    ],
+    "files": [
+      "src/click/__init__.py",
+      "src/click/_termui_impl.py",
+      "src/click/core.py",
+      "src/click/termui.py",
+      "src/click/types.py",
+      "src/click/utils.py"
+    ]
+  },
+  {
+    "pr": 3678,
+    "merged": "2026-07-10T03:24:09Z",
+    "base": "8c1a0a7abbc1c36f70d1f65f3604acc46c5ce6ab",
+    "issues": [
+      {
+        "number": 2819,
+        "title": "help not resolving automatically",
+        "body": "From the docs: \r\n\r\nThe help parameter is implemented in Click in a very special manner. Unlike regular parameters it\u2019s automatically added by Click for any command and it performs automatic conflict resolution. By default it\u2019s called --help, but this can be changed. If a command itself implements a parameter with the same name, the default help parameter stops accepting it. There is a context setting that can be used to override the names of the help parameters called [help_option_names](https://click.palletsprojects.com/en/stable/api/#click.Context.help_option_names).\r\n\r\nWhat is wrong: \r\nHelp does not automatically resolve if there is an arg or kwarg called help. In the sample the file is called help.py\r\n\r\n``` \r\nimport click\r\n\r\n# This works \r\n@click.command()\r\n@click.argument('helps')\r\ndef this_works(helps):\r\n    print(helps)\r\n\r\n# > python -m help this\r\n# this\r\n\r\n# > python -m help --help\r\n# Usage: help.py [OPTIONS] HELPS\r\n\r\n# Options:\r\n#   --help  Show this message and exit.\r\n\r\n# This does not work\r\n@click.command()\r\n@click.argument('help')\r\ndef this_does_not_work(help):\r\n    print(help)\r\n\r\n# > python -m help this\r\n# Usage: help.py [OPTIONS] HELP\r\n# Try 'help.py --help' for help.\r\n\r\n# Error: Invalid value for '--help': 'this' is not a valid boolean.\r\n\r\n# > python -m help --help\r\n# Usage: help.py [OPTIONS] HELP\r\n# Try 'help.py --help' for help.\r\n\r\n# Error: Missing argument 'HELP'.\r\n\r\n# This does not work\r\n@click.command()\r\n@click.option('--help', default='this_2')\r\ndef this_does_not_work_also(help='this_2'):\r\n    print(help)\r\n\r\n# > python -m help \r\n# None\r\n\r\n# > python -m help --help\r\n# Error: Option '--help' requires an argument.\r\n\r\nif __name__ == '__main__':\r\n    #this_works()\r\n    #this_does_not_work()\r\n    this_does_not_work_also()\r\n\r\n```\r\n- Python version: 3.10.15\r\n- Click version: 8.1.7\r\n"
+      }
+    ],
+    "files": [
+      "src/click/core.py"
+    ]
+  },
+  {
+    "pr": 3653,
+    "merged": "2026-07-02T23:39:10Z",
+    "base": "6ec99f89261b32f8a50848786eca055e1967659f",
+    "issues": [
+      {
+        "number": 3572,
+        "title": "ANSI codes not stripped from click.confirm after upgrading to click 8.4",
+        "body": "<!--\nThis issue tracker is a tool to address bugs in Click itself. Please use\nGitHub Discussions or the Pallets Discord for questions about your own code.\n\nReplace this comment with a clear outline of what the bug is.\n-->\nI had failing unit tests after upgrading to click 8.4.1. I was able to address some \nby using `runner.invoke(cmd, color=False)`, but that didn't help for commands\nthat use `click.confirm()`\n\n<!--\nDescribe how to replicate the bug.\n\nInclude a minimal reproducible example that demonstrates the bug.\nInclude the full traceback if there was an exception.\n-->\n\nThis test script `test_repro.py` replicates the issue.\n```\nimport click\nfrom click.testing import CliRunner\n\n\n@click.command()\ndef cmd():\n    click.echo(click.style('Hello World!', fg='green'))\n\n\n@click.command()\ndef cmd_confirm():\n    click.confirm(click.style('Hello World!', fg='green'), abort=True)\n\n\ndef test_echo_strips_ansi_with_color_false():\n    runner = CliRunner()\n    result = runner.invoke(cmd, color=False)\n    assert result.output == \"Hello World!\\n\"\n\n\ndef test_confirm_strips_ansi_with_color_false():\n    runner = CliRunner()\n    result = runner.invoke(cmd_confirm, input=\"Y\", color=False)\n    assert result.output == \"Hello World! [y/N]: Y\\n\"  # FAILS: ANSI codes present\n```\n\nWith click 8.3.3 both tests pass. With click 8.4.0 and 8.4.1, the `test_confirm_strips_ansi_with_color_false` test fails:\n\n```\nuvx --with click==8.4 pytest test_repro.py\n...\n================================================ FAILURES ================================================\n_______________________________ test_confirm_strips_ansi_with_color_false ________________________________\n\n    def test_confirm_strips_ansi_with_color_false():\n        runner = CliRunner()\n        result = runner.invoke(cmd_confirm, input=\"Y\", color=False)\n>       assert result.output == \"Hello World! [y/N]: Y\\n\"  # FAILS: ANSI codes present\n```\n\n<!--\nDescribe the expected behavior that should have happened but didn't.\n-->\nThe ansi codes should be stripped when running click.confirm, as they are for click.echo.\n\nEnvironment:\n\n- Python version: 3.13\n- Click version: 8.4.1\n- MacOS\n\n"
+      }
+    ],
+    "files": [
+      "src/click/termui.py"
+    ]
+  },
+  {
+    "pr": 3645,
+    "merged": "2026-07-01T04:07:01Z",
+    "base": "679a7a0eccbdded7a6e85680bdaaf08003765e01",
+    "issues": [
+      {
+        "number": 3612,
+        "title": "Release 8.4.2",
+        "body": "[Pallets release steps](https://palletsprojects.com/contributing/release)\n\n- [x] Decide to make a release.\n- [x] Ensure the change log has entries for each user-facing non-docs change, with links to the related issue reports.\n- [x] Ensure each issue and PR is in the milestone. \n- [x] verify or trigger [nightly tests](https://github.com/pallets/click/actions/workflows/nightly.yaml)\n- [x] Create a release-A.B.C branch.\n- [x] Change \"Unreleased\" to \"Released YYYY-MM-DD\" in CHANGES.md.\n- [x] Remove the \".dev\" suffix from the version in pyproject.toml.\n- [x] Commit git commit -am 'release version A.B.C' and create a PR.\n- [x] Tag git tag -am 'release version A.B.C' A.B.C and push git push upstream A.B.C.\n- [x] Watch the tests pass and build jobs begin.\n- [x] Edit the generated draft release page with our standard message template.\n- [x] Approve the upload job.\n- [x] Merge the PR. Use \"create a merge commit\", not \"squash\" or \"rebase\"!\n- [x] Close the milestone.\n- [x] Publish the draft release page.\n- [x] Merge main into stable (or stable into main): https://github.com/pallets/click/pull/3645\n- [x] Start the next version(s), creating a change log section, bumping the version in pyproject.toml with the .dev suffix.\n- [x] Done!\n"
+      }
+    ],
+    "files": [
+      "src/click/core.py",
+      "src/click/decorators.py",
+      "src/click/shell_completion.py"
+    ]
+  },
+  {
+    "pr": 3642,
+    "merged": "2026-07-03T01:11:48Z",
+    "base": "240603f240a9ff179d834fede836060d897c6980",
+    "issues": [
+      {
+        "number": 2877,
+        "title": "[Python forward compat] click.types.Path.covert: BytesWarning: Comparison between bytes and string",
+        "body": "So I've hit this through pip-tools' `pip-compile` executable some time ago but forgot to report immediately.\n\nI tend to run Python with strictness like `python -I -s -E -bb -Werror -m piptools compile --some --args`. And that's how I've found this warning. I imagine, it's easy to address by changing the check here: https://github.com/pallets/click/blob/c9f7d9d/src/click/types.py#L929C64-L929C75. Perhaps, by converting the data type.\n\nHere's a minimal repro. In needs a modern enough Python for `-bb` IIRC.\n```console\n$ python -Im pip install Click\n$ python -bb -Werror\nPython 3.12.9 (main, Feb 22 2025, 21:46:24) [GCC 14.2.1 20241221] on linux\nType \"help\", \"copyright\", \"credits\" or \"license\" for more information.\n>>> from click.types import Path\n>>> Path(allow_dash=True).convert('', '', '')\nTraceback (most recent call last):\n  File \"<stdin>\", line 1, in <module>\n  File \"/path/to/venv/lib/python3.12/site-packages/click/types.py\", line 865, in convert\n    is_dash = self.file_okay and self.allow_dash and rv in (b\"-\", \"-\")\n                                                     ^^^^^^^^^^^^^^^^^\nBytesWarning: Comparison between bytes and string\n```\n\nEnvironment:\n\n- Python version: 3.12.9\n- Click version: 8.1.8\n"
+      }
+    ],
+    "files": [
+      "src/click/types.py"
+    ]
+  },
+  {
+    "pr": 3637,
+    "merged": "2026-07-16T23:56:43Z",
+    "base": "240603f240a9ff179d834fede836060d897c6980",
+    "issues": [
+      {
+        "number": 2672,
+        "title": "Add support for powershell/cmd tab completions for windows ",
+        "body": "Any help or docs about how to implement it would be greatly appreciated.\r\n\r\nIt looks like [click-completion](https://github.com/click-contrib/click-completion) package offer support for powershell for click 7.x and below.\r\n\r\nHow to apply it for click v8.x that offer 'native' autocompletions?"
+      }
+    ],
+    "files": [
+      "src/click/shell_completion.py"
+    ]
+  },
+  {
+    "pr": 3582,
+    "merged": "2026-06-14T20:30:14Z",
+    "base": "916883afad450c0c9bbc4212817900949131adbd",
+    "issues": [
+      {
+        "number": 1884,
+        "title": "`version_option` doesn't automatically detect version anymore with click 8.0.0",
+        "body": "Hello, I just came across what seems to be a regression with click 8.0.0\r\n\r\n# Bug\r\n\r\nFor a given click command `click-issue-test` installed with setuptools configured with the `click.version_option()` decorator, running `click-issue-test --version` fails with the following error:\r\n\r\n```\r\nTraceback (most recent call last):\r\n  File \"/Users/florian.veaux/go/src/github.com/DataDog/integrations-core/click-issue-test/click-issue-test/lib/python3.9/site-packages/click/decorators.py\", line 384, in callback\r\n    version = metadata.version(package_name)  # type: ignore\r\n  File \"/Users/florian.veaux/.pyenv/versions/3.9.0/Python.framework/Versions/3.9/lib/python3.9/importlib/metadata.py\", line 551, in version\r\n    return distribution(distribution_name).version\r\n  File \"/Users/florian.veaux/.pyenv/versions/3.9.0/Python.framework/Versions/3.9/lib/python3.9/importlib/metadata.py\", line 524, in distribution\r\n    return Distribution.from_name(distribution_name)\r\n  File \"/Users/florian.veaux/.pyenv/versions/3.9.0/Python.framework/Versions/3.9/lib/python3.9/importlib/metadata.py\", line 187, in from_name\r\n    raise PackageNotFoundError(name)\r\nimportlib.metadata.PackageNotFoundError: cli\r\n\r\nDuring handling of the above exception, another exception occurred:\r\n\r\nTraceback (most recent call last):\r\n  File \"/Users/florian.veaux/go/src/github.com/DataDog/integrations-core/click-issue-test/click-issue-test/bin/click-issue-test\", line 33, in <module>\r\n    sys.exit(load_entry_point('click-issue-test', 'console_scripts', 'click-issue-test')())\r\n  File \"/Users/florian.veaux/go/src/github.com/DataDog/integrations-core/click-issue-test/click-issue-test/lib/python3.9/site-packages/click/core.py\", line 1134, in __call__\r\n    return self.main(*args, **kwargs)\r\n  File \"/Users/florian.veaux/go/src/github.com/DataDog/integrations-core/click-issue-test/click-issue-test/lib/python3.9/site-packages/click/core.py\", line 1058, in main\r\n    with self.make_context(prog_name, args, **extra) as ctx:\r\n  File \"/Users/florian.veaux/go/src/github.com/DataDog/integrations-core/click-issue-test/click-issue-test/lib/python3.9/site-packages/click/core.py\", line 927, in make_context\r\n    self.parse_args(ctx, args)\r\n  File \"/Users/florian.veaux/go/src/github.com/DataDog/integrations-core/click-issue-test/click-issue-test/lib/python3.9/site-packages/click/core.py\", line 1376, in parse_args\r\n    value, args = param.handle_parse_result(ctx, opts, args)\r\n  File \"/Users/florian.veaux/go/src/github.com/DataDog/integrations-core/click-issue-test/click-issue-test/lib/python3.9/site-packages/click/core.py\", line 2352, in handle_parse_result\r\n    value = self.process_value(ctx, value)\r\n  File \"/Users/florian.veaux/go/src/github.com/DataDog/integrations-core/click-issue-test/click-issue-test/lib/python3.9/site-packages/click/core.py\", line 2314, in process_value\r\n    value = self.callback(ctx, self, value)\r\n  File \"/Users/florian.veaux/go/src/github.com/DataDog/integrations-core/click-issue-test/click-issue-test/lib/python3.9/site-packages/click/decorators.py\", line 386, in callback\r\n    raise RuntimeError(\r\nRuntimeError: 'cli' is not installed. Try passing 'package_name' instead.\r\n```\r\n\r\n# Replication steps\r\n\r\n*cli.py*:\r\n```\r\nimport click\r\n\r\n@click.command()\r\n@click.version_option()\r\ndef cli():\r\n    print(\"Hello\")\r\n\r\nif __name__ == '__main__':\r\n    cli()\r\n```\r\n\r\n*setup.py*\r\n```\r\nfrom setuptools import setup\r\n\r\nsetup(\r\n    name='click-issue-test',\r\n    version='1.2.3',\r\n    py_modules=['cli'],\r\n    install_requires=[\r\n        'Click',\r\n    ],\r\n    entry_points='''\r\n        [console_scripts]\r\n        click-issue-test=cli:cli\r\n    ''',\r\n)\r\n```\r\n\r\nThen run:\r\n```\r\n$ pip install -e .\r\n$ click-issue-test --version\r\n```\r\n\r\nThe last command was working with click 7.1.2 and was printing `click-issue-test, version 1.2.3`. \r\n\r\nEnvironment:\r\n\r\n- Python version: 3.9\r\n- Click version: 8.0.0\r\n"
+      },
+      {
+        "number": 2331,
+        "title": "`version_option` module name and package name are not equivalent",
+        "body": "<!--\r\nThis issue tracker is a tool to address bugs in Click itself. Please use\r\nPallets Discord or Stack Overflow for questions about your own code.\r\n\r\nReplace this comment with a clear outline of what the bug is.\r\n-->\r\n\r\n<!--\r\nDescribe how to replicate the bug.\r\n\r\nInclude a minimal reproducible example that demonstrates the bug.\r\nInclude the full traceback if there was an exception.\r\n-->\r\n\r\n<!--\r\nDescribe the expected behavior that should have happened but didn't.\r\n-->\r\n\r\nEnvironment:\r\n\r\n- Python version: 3.8\r\n- Click version: 8.1\r\n\r\nThe click.version_option uses the module name to get the package version :\r\nhttps://github.com/pallets/click/blob/08f71b08e2b7ee9b1ea27daf6d3040999fc68551/src/click/decorators.py#L410-L417\r\n\r\nBut module name and package name are not always equivalent. This could be crash when the module name not the same as the package name, eg. https://github.com/open-mmlab/mim/pull/152\r\n"
+      },
+      {
+        "number": 3125,
+        "title": "`version_option` ignores `package_name`",
+        "body": "```python\nimport click\n\nPACKAGE_NAME = \"click-sub-commands\"\n\n@click.command()\n@click.version_option(package_name=PACKAGE_NAME)\ndef main():\n    print(\"Hello world\")\n\nif __name__ == \"__main__\":\n    main()\n```\n\nExpected:\n```\nclick-sub-commands, version 0.1.0\n```\n\nActual:\n```\nmain.py, version 0.1.0\n```\n\n\nEnvironment:\n\n- Python version: 3.13.7\n- Click version: 8.3.0\n"
+      }
+    ],
+    "files": [
+      "src/click/decorators.py"
+    ]
+  },
+  {
+    "pr": 3578,
+    "merged": "2026-06-13T03:59:03Z",
+    "base": "8929d392781c8113bc569f388c15c47b94f86581",
+    "issues": [
+      {
+        "number": 1272,
+        "title": "Choices.get_metavar makes all choices look optional",
+        "body": "Creating a required parameter with a `Choice` type leads to confusing helpstrings.\r\n\r\nFrom https://en.wikipedia.org/wiki/Command-line_interface#Command_description_syntax \r\n\r\n> Built-in usage help and man pages commonly employ a small syntax to describe the valid command form:\r\n> * angle brackets for required parameters: `ping <hostname>`\r\n> * square brackets for optional parameters: `mkdir [-p] <dirname>`\r\n> * ellipses for repeated items: `cp <source1> [source2...] <dest>`\r\n> * vertical bars for choice of items: `netstat {-t|-u}`"
+      }
+    ],
+    "files": [
+      "src/click/core.py"
+    ]
+  },
+  {
+    "pr": 3534,
+    "merged": "2026-05-30T20:23:11Z",
+    "base": "907470ea03e945fe712d49a3549747d91c72e094",
+    "issues": [
+      {
+        "number": 2542,
+        "title": "`echo_via_pager` not working as expected with generators",
+        "body": "This issue tracker is a tool to address bugs in Click itself. Please use\r\nPallets Discord or Stack Overflow for questions about your own code.\r\n\r\necho_via_pager not working as expected with generators\r\n<!--\r\n\r\n-->\r\n`\r\nimport time\r\ndef count():\r\n  for i in range(10)\r\n   time.sleep(1)\r\n   yield  \"\\ncount {i}\"\r\n`\r\n<!--\r\n\r\nclick.echo_with_pager(count)\r\n`\r\n-->\r\nExpected: The output should be printed one by one\r\nOriginal: The output is printed in one shot, and the screen is blank for about 10 seconds\r\n<!--\r\n\r\n-->\r\n\r\nEnvironment:\r\n\r\n- Python version: 3.10\r\n- Click version: 8.1.3\r\n<!--\r\n"
+      },
+      {
+        "number": 3242,
+        "title": "Flush `stdin` after writing to a pager",
+        "body": "I would love to see text immediately in this toy example:\n```python\nimport click\nimport os\nimport time\n\ndef _generator():\n    for i in range(10000):\n        time.sleep(0.01)\n        yield f\"{i+1:07}\\n\"\n\n@click.command\ndef main():\n    os.environ.setdefault(\"LESS\", \"-XFR\")\n    click.echo_via_pager(_generator())\n\nmain()\n```\nAs it is currently, nothing will show until 512 lines have been `yield`ed.\nI suspect a flush after this line would do the trick:\nhttps://github.com/pallets/click/blob/cdab890e57a30a9f437b88ce9652f7bfce980c1f/src/click/_termui_impl.py#L468\n\nRelated: #2542 \u2639\ufe0f"
+      }
+    ],
+    "files": [
+      "src/click/termui.py"
+    ]
+  },
+  {
+    "pr": 3533,
+    "merged": "2026-06-03T16:04:40Z",
+    "base": "cd9bdd96a9dcc8e4ecabd45b5c244dbc70034484",
+    "issues": [
+      {
+        "number": 3449,
+        "title": "\"I/O operation on closed file\" error with CliRunner and echo_via_pager under 8.4",
+        "body": "When `echo_via_pager` is used in the command, `CliRunner.invoke` fails with:\n\n> ValueError: I/O operation on closed file.\n\nThis started happening with Click 8.4, does not happen with 8.3.3.\n\nReproducer:\n```python\nfrom click import command, echo_via_pager\nfrom click.testing import CliRunner\n\n@command()\ndef cli():\n    echo_via_pager(\"Hello, Click!\")\n\nrunner = CliRunner()\nrunner.invoke(cli)\n```\n\nTraceback:\n```\nTraceback (most recent call last):\n  File \".../echo_via_pager.py\", line 11, in <module>\n    runner.invoke(cli)\n    ~~~~~~~~~~~~~^^^^^\n  File \".../.venv/echo-via-pager/lib/python3.13/site-packages/click/testing.py\", line 676, in invoke\n    sys.stdout.flush()\n    ~~~~~~~~~~~~~~~~^^\nValueError: I/O operation on closed file.\n```\n\nEnvironment:\n\n- OS: Ubuntu 24.04.4, Linux 6.17\n- Python version: 3.13.5\n- Click version: 8.4\n"
+      }
+    ],
+    "files": [
+      "src/click/_termui_impl.py",
+      "src/click/utils.py"
+    ]
+  },
+  {
+    "pr": 3508,
+    "merged": "2026-05-23T08:21:30Z",
+    "base": "5b1aba82745cbde04c75e0bab995e5ddf0804196",
+    "issues": [
+      {
+        "number": 3043,
+        "title": "Multi-line help text is not handled correctly in fish",
+        "body": "Multi-line help text (e.g. `help=\"\\b\\nAttachment with explicit mimetype,\\n--at image.jpg image/jpeg\"`) causes error when doing shell completion in fish.\n\n# How to replicate\n\nFrom [simonw/llm](https://github.com/simonw/llm/blob/921fae9a0ad3d664a872e35e4639b16089b61c1d/llm/cli.py#L365-L373):\n\n```py\n@click.option(\n    \"attachment_types\",\n    \"--at\",\n    \"--attachment-type\",\n    type=(str, str),\n    multiple=True,\n    callback=attachment_types_callback,\n    help=\"\\b\\nAttachment with explicit mimetype,\\n--at image.jpg image/jpeg\",\n)\n```\n\nType `llm --`, then press <kbd>Tab</kbd> to complete, observe the following error output:\n\n```shellsession\n$ llm --\nstring split: --at image.jpg image/jpeg: unknown option\n\n/opt/homebrew/share/fish/vendor_completions.d/llm.fish (line 1):\nstring split \",\" $completion\n^\nin command substitution\n\tcalled on line 5 of file /opt/homebrew/share/fish/vendor_completions.d/llm.fish\nin function '_llm_completion'\nin command substitution\n\n(Type 'help string' for related documentation)\ntest: Missing argument at index 3\n= dir\n      ^\n/opt/homebrew/share/fish/vendor_completions.d/llm.fish (line 7):\n        if test $metadata[1] = \"dir\";\n           ^\nin function '_llm_completion'\nin command substitution\ntest: Missing argument at index 3\n= file\n       ^\n/opt/homebrew/share/fish/vendor_completions.d/llm.fish (line 9):\n        else if test $metadata[1] = \"file\";\n                ^\nin function '_llm_completion'\nin command substitution\ntest: Missing argument at index 3\n= plain\n        ^\n/opt/homebrew/share/fish/vendor_completions.d/llm.fish (line 11):\n        else if test $metadata[1] = \"plain\";\n                ^\nin function '_llm_completion'\nin command substitution\nstring split: --at image.jpg image/jpeg: unknown option\n\n/opt/homebrew/share/fish/vendor_completions.d/llm.fish (line 1):\nstring split \",\" $completion\n^\nin command substitution\n\tcalled on line 5 of file /opt/homebrew/share/fish/vendor_completions.d/llm.fish\nin function '_llm_completion'\nin command substitution\n\n(Type 'help string' for related documentation)\ntest: Missing argument at index 3\n= dir\n      ^\n/opt/homebrew/share/fish/vendor_completions.d/llm.fish (line 7):\n        if test $metadata[1] = \"dir\";\n           ^\nin function '_llm_completion'\nin command substitution\ntest: Missing argument at index 3\n= file\n       ^\n/opt/homebrew/share/fish/vendor_completions.d/llm.fish (line 9):\n        else if test $metadata[1] = \"file\";\n                ^\nin function '_llm_completion'\nin command substitution\ntest: Missing argument at index 3\n= plain\n        ^\n/opt/homebrew/share/fish/vendor_completions.d/llm.fish (line 11):\n        else if test $metadata[1] = \"plain\";\n                ^\nin function '_llm_completion'\nin command substitution\n```\n\n# Analysis\n\nObtaining raw completion from click:\n\n```shellsession\n$ env _LLM_COMPLETE=fish_complete COMP_WORDS='llm --' COMP_CWORD='--' llm\nplain,--system\tSystem prompt to use\nplain,--model\tModel to use\nplain,--database\tPath to log database\nplain,--query\tUse first model matching these strings\nplain,--attachment\tAttachment path or URL or -\nplain,--at\nAttachment with explicit mimetype,\n--at image.jpg image/jpeg\nplain,--attachment-type\nAttachment with explicit mimetype,\n--at image.jpg image/jpeg\nplain,--tool\tName of a tool to make available to the model\nplain,--functions\tPython code block or file path defining functions to register as tools\nplain,--td\tShow full details of tool executions\nplain,--tools-debug\tShow full details of tool executions\nplain,--ta\tManually approve every tool execution\nplain,--tools-approve\tManually approve every tool execution\nplain,--cl\tHow many chained tool responses to allow, default 5, set 0 for unlimited\nplain,--chain-limit\tHow many chained tool responses to allow, default 5, set 0 for unlimited\nplain,--option\tkey/value options for the model\nplain,--schema\tJSON schema, filepath or ID\nplain,--schema-multi\tJSON schema to use for multiple results\nplain,--fragment\tFragment (alias, URL, hash or file path) to add to the prompt\nplain,--sf\tFragment to add to system prompt\nplain,--system-fragment\tFragment to add to system prompt\nplain,--template\tTemplate to use\nplain,--param\tParameters for template\nplain,--no-stream\tDo not stream output\nplain,--no-log\tDon't log to database\nplain,--log\tLog prompt and response to the database\nplain,--continue\tContinue the most recent conversation.\nplain,--cid\tContinue the conversation with the given ID.\nplain,--conversation\tContinue the conversation with the given ID.\nplain,--key\tAPI key to use\nplain,--save\tSave prompt with this template name\nplain,--async\tRun prompt asynchronously\nplain,--usage\tShow token usage\nplain,--extract\tExtract first fenced code block\nplain,--xl\tExtract last fenced code block\nplain,--extract-last\tExtract last fenced code block\nplain,--help\tShow this message and exit.\n```\n\nObserve that option with multi-line help text is not escaped/handled:\n\n```\nplain,--at\nAttachment with explicit mimetype,\n--at image.jpg image/jpeg\nplain,--attachment-type\nAttachment with explicit mimetype,\n--at image.jpg image/jpeg\n```\n\nWhich causes unexpected arguments passed to `string split`, causing the error:\n\nhttps://github.com/pallets/click/blob/9b13d463a4e2b455310f39122d5e6135abf3835e/src/click/shell_completion.py#L183\n\n# Environment\n\n- Python version: 3.13.7\n- Click version: 8.2.1\n- Fish version: 4.0.2"
+      },
+      {
+        "number": 3502,
+        "title": "fish completion is broken in 8.4.1",
+        "body": "Commit 19fd4d6 (#3126) broke fish completion.\n\n## Unquoted `\\n`\n\n```diff\n-        set -l metadata (string split \",\" $completion);\n+        set -l metadata (string split \\n $completion);\n```\nWithout quotes, `\\n` is evaluated as a literal newline, which splits the command across lines in the generated script:\n```\n        set -l metadata (string split\n $completion);\n```\n\n## Command substitution flattens newlines\n\nEven if quoted, `\\n` fails as a separator. The Python side outputs:\n```python\n        return f\"{item.type}\\n{value}\\n{help_escaped}\"\n```\nBut when captured via command substitution in Fish, the newlines are flattened:\n```fish\n    set -l response (env %(complete_var)s=fish_complete COMP_WORDS=(commandline -cp) \\\nCOMP_CWORD=(commandline -t) %(prog_name)s);\n```\n\n---\n\nTo support multi-line, maybe we just need to escape `\\n` in help message while keeping the old separator? Not 100% sure.\n\nEither way, we should probably revert this change first to fix the broken completion"
+      }
+    ],
+    "files": [
+      "src/click/shell_completion.py"
+    ]
+  },
+  {
+    "pr": 3507,
+    "merged": "2026-05-27T16:23:34Z",
+    "base": "8240d25bdbb8c081b745199620b8f2fe03b10579",
+    "issues": [
+      {
+        "number": 3059,
+        "title": "With `invoke_without_command` set, commands are not marked as optional",
+        "body": "Having\n\n```python\n@click.group(invoke_without_command=True)\ndef main():\n    if ctx.invoked_subcommand is not None:\n        return\n    # do something by default\n```\n\nI expect `--help` to output:\n\n```\nUsage: app.py [OPTIONS] [COMMAND] [ARGS]...\n```\n\nBut it outputs:\n\n```\nUsage: app.py [OPTIONS] COMMAND [ARGS]...\n```\n\nEnvironment:\n\n- Python version: 3.11.8\n- Click version: 8.2.0\n"
+      }
+    ],
+    "files": [
+      "src/click/core.py"
+    ]
+  },
+  {
+    "pr": 3505,
+    "merged": "2026-05-24T14:30:06Z",
+    "base": "3a40e43e8f61761cb7bd4f3e27ae3060690a84eb",
+    "issues": [
+      {
+        "number": 2986,
+        "title": "Drop `colorama`",
+        "body": "We currently depend on [Colorama](https://github.com/tartley/colorama) on Windows, which converts ANSI formatting codes to equivalent Windows Console commands. However, on Windows >= 10, both the console host and Terminal app [support ANSI](https://learn.microsoft.com/en-us/powershell/module/Microsoft.PowerShell.Core/about/about_ansi_terminals?view=powershell-5.1#ansi-terminal-support):\n\n> On Windows 10 and higher, the Windows Console Host is [xterm](https://wikipedia.org/wiki/Xterm) compatible. The [Windows Terminal](https://www.microsoft.com/p/windows-terminal/9n0dx20hk701) application is also xterm compatible. These terminals support ANSI escape sequences.\n\n[Windows 10 reaches end of support on October 25, 2025.](https://www.microsoft.com/en-us/windows/end-of-support) We drop Python versions within 6 months of end of life, doing the same for Windows seems reasonable.\n\nThe last release of Colorama was October 24, 2022. [The year prior, they opened an issue explaining that maintenance was unlikely to move quickly, if it happened at all.](https://github.com/tartley/colorama/issues/300) This hasn't been updated since 2022 either.\n\nRemoving colorama would not break Click running on older versions of Windows. It would cause ANSI to be emitted unless `color=False` was passed to the context, which is easy enough to do if a project wants to opt-in to supporting older Windows versions."
+      }
+    ],
+    "files": [
+      "src/click/_compat.py",
+      "src/click/termui.py",
+      "src/click/utils.py"
+    ]
+  },
+  {
+    "pr": 3504,
+    "merged": "2026-05-23T07:05:17Z",
+    "base": "bc36cd1a2b3bc18f401a98476154dbc5a2d212c9",
+    "issues": [
+      {
+        "number": 3043,
+        "title": "Multi-line help text is not handled correctly in fish",
+        "body": "Multi-line help text (e.g. `help=\"\\b\\nAttachment with explicit mimetype,\\n--at image.jpg image/jpeg\"`) causes error when doing shell completion in fish.\n\n# How to replicate\n\nFrom [simonw/llm](https://github.com/simonw/llm/blob/921fae9a0ad3d664a872e35e4639b16089b61c1d/llm/cli.py#L365-L373):\n\n```py\n@click.option(\n    \"attachment_types\",\n    \"--at\",\n    \"--attachment-type\",\n    type=(str, str),\n    multiple=True,\n    callback=attachment_types_callback,\n    help=\"\\b\\nAttachment with explicit mimetype,\\n--at image.jpg image/jpeg\",\n)\n```\n\nType `llm --`, then press <kbd>Tab</kbd> to complete, observe the following error output:\n\n```shellsession\n$ llm --\nstring split: --at image.jpg image/jpeg: unknown option\n\n/opt/homebrew/share/fish/vendor_completions.d/llm.fish (line 1):\nstring split \",\" $completion\n^\nin command substitution\n\tcalled on line 5 of file /opt/homebrew/share/fish/vendor_completions.d/llm.fish\nin function '_llm_completion'\nin command substitution\n\n(Type 'help string' for related documentation)\ntest: Missing argument at index 3\n= dir\n      ^\n/opt/homebrew/share/fish/vendor_completions.d/llm.fish (line 7):\n        if test $metadata[1] = \"dir\";\n           ^\nin function '_llm_completion'\nin command substitution\ntest: Missing argument at index 3\n= file\n       ^\n/opt/homebrew/share/fish/vendor_completions.d/llm.fish (line 9):\n        else if test $metadata[1] = \"file\";\n                ^\nin function '_llm_completion'\nin command substitution\ntest: Missing argument at index 3\n= plain\n        ^\n/opt/homebrew/share/fish/vendor_completions.d/llm.fish (line 11):\n        else if test $metadata[1] = \"plain\";\n                ^\nin function '_llm_completion'\nin command substitution\nstring split: --at image.jpg image/jpeg: unknown option\n\n/opt/homebrew/share/fish/vendor_completions.d/llm.fish (line 1):\nstring split \",\" $completion\n^\nin command substitution\n\tcalled on line 5 of file /opt/homebrew/share/fish/vendor_completions.d/llm.fish\nin function '_llm_completion'\nin command substitution\n\n(Type 'help string' for related documentation)\ntest: Missing argument at index 3\n= dir\n      ^\n/opt/homebrew/share/fish/vendor_completions.d/llm.fish (line 7):\n        if test $metadata[1] = \"dir\";\n           ^\nin function '_llm_completion'\nin command substitution\ntest: Missing argument at index 3\n= file\n       ^\n/opt/homebrew/share/fish/vendor_completions.d/llm.fish (line 9):\n        else if test $metadata[1] = \"file\";\n                ^\nin function '_llm_completion'\nin command substitution\ntest: Missing argument at index 3\n= plain\n        ^\n/opt/homebrew/share/fish/vendor_completions.d/llm.fish (line 11):\n        else if test $metadata[1] = \"plain\";\n                ^\nin function '_llm_completion'\nin command substitution\n```\n\n# Analysis\n\nObtaining raw completion from click:\n\n```shellsession\n$ env _LLM_COMPLETE=fish_complete COMP_WORDS='llm --' COMP_CWORD='--' llm\nplain,--system\tSystem prompt to use\nplain,--model\tModel to use\nplain,--database\tPath to log database\nplain,--query\tUse first model matching these strings\nplain,--attachment\tAttachment path or URL or -\nplain,--at\nAttachment with explicit mimetype,\n--at image.jpg image/jpeg\nplain,--attachment-type\nAttachment with explicit mimetype,\n--at image.jpg image/jpeg\nplain,--tool\tName of a tool to make available to the model\nplain,--functions\tPython code block or file path defining functions to register as tools\nplain,--td\tShow full details of tool executions\nplain,--tools-debug\tShow full details of tool executions\nplain,--ta\tManually approve every tool execution\nplain,--tools-approve\tManually approve every tool execution\nplain,--cl\tHow many chained tool responses to allow, default 5, set 0 for unlimited\nplain,--chain-limit\tHow many chained tool responses to allow, default 5, set 0 for unlimited\nplain,--option\tkey/value options for the model\nplain,--schema\tJSON schema, filepath or ID\nplain,--schema-multi\tJSON schema to use for multiple results\nplain,--fragment\tFragment (alias, URL, hash or file path) to add to the prompt\nplain,--sf\tFragment to add to system prompt\nplain,--system-fragment\tFragment to add to system prompt\nplain,--template\tTemplate to use\nplain,--param\tParameters for template\nplain,--no-stream\tDo not stream output\nplain,--no-log\tDon't log to database\nplain,--log\tLog prompt and response to the database\nplain,--continue\tContinue the most recent conversation.\nplain,--cid\tContinue the conversation with the given ID.\nplain,--conversation\tContinue the conversation with the given ID.\nplain,--key\tAPI key to use\nplain,--save\tSave prompt with this template name\nplain,--async\tRun prompt asynchronously\nplain,--usage\tShow token usage\nplain,--extract\tExtract first fenced code block\nplain,--xl\tExtract last fenced code block\nplain,--extract-last\tExtract last fenced code block\nplain,--help\tShow this message and exit.\n```\n\nObserve that option with multi-line help text is not escaped/handled:\n\n```\nplain,--at\nAttachment with explicit mimetype,\n--at image.jpg image/jpeg\nplain,--attachment-type\nAttachment with explicit mimetype,\n--at image.jpg image/jpeg\n```\n\nWhich causes unexpected arguments passed to `string split`, causing the error:\n\nhttps://github.com/pallets/click/blob/9b13d463a4e2b455310f39122d5e6135abf3835e/src/click/shell_completion.py#L183\n\n# Environment\n\n- Python version: 3.13.7\n- Click version: 8.2.1\n- Fish version: 4.0.2"
+      },
+      {
+        "number": 3502,
+        "title": "fish completion is broken in 8.4.1",
+        "body": "Commit 19fd4d6 (#3126) broke fish completion.\n\n## Unquoted `\\n`\n\n```diff\n-        set -l metadata (string split \",\" $completion);\n+        set -l metadata (string split \\n $completion);\n```\nWithout quotes, `\\n` is evaluated as a literal newline, which splits the command across lines in the generated script:\n```\n        set -l metadata (string split\n $completion);\n```\n\n## Command substitution flattens newlines\n\nEven if quoted, `\\n` fails as a separator. The Python side outputs:\n```python\n        return f\"{item.type}\\n{value}\\n{help_escaped}\"\n```\nBut when captured via command substitution in Fish, the newlines are flattened:\n```fish\n    set -l response (env %(complete_var)s=fish_complete COMP_WORDS=(commandline -cp) \\\nCOMP_CWORD=(commandline -t) %(prog_name)s);\n```\n\n---\n\nTo support multi-line, maybe we just need to escape `\\n` in help message while keeping the old separator? Not 100% sure.\n\nEither way, we should probably revert this change first to fix the broken completion"
+      }
+    ],
+    "files": [
+      "src/click/shell_completion.py"
+    ]
+  },
+  {
+    "pr": 3499,
+    "merged": "2026-05-29T06:26:27Z",
+    "base": "1050d955ea5a219c72467ad832934ea80682b5fb",
+    "issues": [
+      {
+        "number": 2899,
+        "title": "running tests in parallel with `tox p` fails",
+        "body": "Running tests in parallel with `tox p` fails, meaning I have to run all local test envs serially right now. It seems that the detected terminal environment is different in parallel mode, causing the pager tests to fail.\n\n```\nFAILED tests/test_utils.py::test_echo_via_pager[test0-cat] - AssertionError: Unexpected pager output in test case 'Plain string argument'\n```"
+      }
+    ],
+    "files": [
+      "src/click/_compat.py"
+    ]
+  },
+  {
+    "pr": 3493,
+    "merged": "2026-05-21T22:46:00Z",
+    "base": "d42f15b71757de791a5781fb179fd972da9169f5",
+    "issues": [
+      {
+        "number": 3487,
+        "title": "Echoing empty bytes or bytearray raises TypeError",
+        "body": "Hopefully this isn't too frivolous but I think it's an easy fix: echoing an empty byte string will cause a crash if `nl=True`.\n\nTo replicate:\n\n```shell\n$ python -c \"import io; import click; click.echo(b'', io.BytesIO(), nl=True)\"\n\nTraceback (most recent call last):\n  File \"<string>\", line 1, in <module>\n  File \"/myproject/click/src/click/utils.py\", line 337, in echo\n    file.write(out)  # type: ignore\n    ^^^^^^^^^^^^^^^\nTypeError: a bytes-like object is required, not 'str'\n```\n\nExpected behaviour:\n\nWe expect `b\"\\n\"` to be written to the stream and for `TypeError` not to be thrown.\n\nEnvironment:\n\n- Python version: 3.11.2\n- Click version: 8.5.0.dev0\n\nSuggested fix:\n\nChange https://github.com/pallets/click/blob/dbf4d14c712750c31e15916b659925683150533b/src/click/utils.py#L297\n\n```diff\n    if nl:\n-      out = out or \"\"\n+      out = \"\" if out is None else out \n       if isinstance(out, str):\n            out += \"\\n\"\n        else:\n            out += b\"\\n\"\n```\n"
+      }
+    ],
+    "files": [
+      "src/click/utils.py"
+    ]
+  },
+  {
+    "pr": 3484,
+    "merged": "2026-05-21T15:20:36Z",
+    "base": "4b24a6c8f6658ef89fd6db4dcaf8ee88eef75dfa",
+    "issues": [
+      {
+        "number": 3458,
+        "title": "`get_parameter_source()` returns `None` in 8.4.0",
+        "body": "Starting with 8.4, get_parameter_source() returns None.\n\nRepro:\n\n```python\nimport click\n\nclass Source(click.ParamType):\n    name = \"source\"\n    def convert(self, value, param, ctx):\n        return {'value': value, 'source': ctx.get_parameter_source(param.name)}\n\n@click.command\n@click.option('--default', type=Source(), default='/tmp/file')\n@click.option('--nodefault', type=Source())\ndef main(default, nodefault):\n    print(\"default:\", default)\n    print(\"nodefault:\", nodefault)\n\nif __name__ == '__main__':\n    main()\n```\n\nOutput:\n\n```console\n$ pip install click==8.4.0 -q\n$ python source.py                  \ndefault: {'value': '/tmp/file', 'source': None}\nnodefault: None\n$ python source.py --default cli --nodefault cli\ndefault: {'value': 'cli', 'source': None}\nnodefault: {'value': 'cli', 'source': None}\n\n$ pip install click==8.3.3 -q                   \n$ python source.py                              \ndefault: {'value': '/tmp/file', 'source': <ParameterSource.DEFAULT: 5>}\nnodefault: None\n$ python source.py --default cli --nodefault cli\ndefault: {'value': 'cli', 'source': <ParameterSource.COMMANDLINE: 2>}\nnodefault: {'value': 'cli', 'source': <ParameterSource.COMMANDLINE: 2>}\n```\n\nEnvironment:\n\n- Python version: 3.14.4 (seems to happen on all versions, on both macOS and Linux)\n- Click version: 8.4.0\n"
+      }
+    ],
+    "files": [
+      "src/click/core.py"
+    ]
+  },
+  {
+    "pr": 3482,
+    "merged": "2026-05-22T03:40:19Z",
+    "base": "a5f5aa6d4012d256ccca24638f2642fc371e9f77",
+    "issues": [
+      {
+        "number": 3449,
+        "title": "\"I/O operation on closed file\" error with CliRunner and echo_via_pager under 8.4",
+        "body": "When `echo_via_pager` is used in the command, `CliRunner.invoke` fails with:\n\n> ValueError: I/O operation on closed file.\n\nThis started happening with Click 8.4, does not happen with 8.3.3.\n\nReproducer:\n```python\nfrom click import command, echo_via_pager\nfrom click.testing import CliRunner\n\n@command()\ndef cli():\n    echo_via_pager(\"Hello, Click!\")\n\nrunner = CliRunner()\nrunner.invoke(cli)\n```\n\nTraceback:\n```\nTraceback (most recent call last):\n  File \".../echo_via_pager.py\", line 11, in <module>\n    runner.invoke(cli)\n    ~~~~~~~~~~~~~^^^^^\n  File \".../.venv/echo-via-pager/lib/python3.13/site-packages/click/testing.py\", line 676, in invoke\n    sys.stdout.flush()\n    ~~~~~~~~~~~~~~~~^^\nValueError: I/O operation on closed file.\n```\n\nEnvironment:\n\n- OS: Ubuntu 24.04.4, Linux 6.17\n- Python version: 3.13.5\n- Click version: 8.4\n"
+      }
+    ],
+    "files": [
+      "src/click/_termui_impl.py"
+    ]
+  },
+  {
+    "pr": 3478,
+    "merged": "2026-05-19T16:46:31Z",
+    "base": "3c12ce7050bf63c9fa522e5d7b95543037da0f63",
+    "issues": [
+      {
+        "number": 2994,
+        "title": "`launch()` cannot locate files with spaces in the name on Windows",
+        "body": "_Related to #2868 but with files and `locate=True`_\n\n## Problem\n\nWhen a Windows program uses `click.launch(some_path, locate=True)` and `some_path` contains spaces, then Windows Explorer opens showing the user's Documents folder and not the specified file.\n\nDispatching the call to `powershell` and not `cmd` seems to fix the problem.\n\n## Reproduction\n\n```pwsh\n# Prepare and enter the virtual environment\nmkdir click-demo\ncd click-demo\npython -m venv --upgrade-deps .venv\n.\\.venv\\Scripts\\activate.ps1\n\n# Check versions\npip -V\n# pip 25.1.1 from X:\\scratch\\click-demo\\.venv\\Lib\\site-packages\\pip (python 3.11)\n\n# Install click\npip install click\n\n# Check environment\npip list\n# Package    Version\n# ---------- -------\n# click      8.2.1\n# colorama   0.4.6\n# pip        25.1.1\n# setuptools 80.9.0\n```\n\n**`click-demo.py`**\n```python\nimport pathlib\nimport subprocess\n\nimport click\n\n# No spaces in this path\nroot_folder = pathlib.Path(\"C:\\\\Users\\\\Public\")\n\n# No spaces in this path\nsucceeding_folder = root_folder / \"click-demo\"\nsucceeding_folder.mkdir(exist_ok=True)\nclick.launch(str(succeeding_folder), locate=True)\n\n# Path has spaces!\nfailing_folder = root_folder / \"click demo\"\nfailing_folder.mkdir(exist_ok=True)\nclick.launch(str(failing_folder), locate=True)\n\n# Wrap with powershell\nsubprocess.run(\n    [\n        \"powershell\",\n        \"-Command\",\n        f\"explorer /select,{failing_folder!s}\",\n    ],\n    check=True,\n)\n```\n\nEnvironment:\n\n- Python version: 3.11.9\n- Click version: 8.2.1\n"
+      }
+    ],
+    "files": [
+      "src/click/_termui_impl.py"
+    ]
+  },
+  {
+    "pr": 3473,
+    "merged": "2026-05-28T07:30:45Z",
+    "base": "1a994adbb114d402275a614942e2f838a654e648",
+    "issues": [
+      {
+        "number": 375,
+        "title": "Help section for arguments",
+        "body": "I added a help kwarg to my argument and got this:\n\n``` python\nTypeError: __init__() got an unexpected keyword argument 'help'\n```\n\nIs there any particular reason why there is no help kwarg on arguments?\nWould you consider adding it? I think metavar could benefit from some help in describing the positional arguments. Like in argparse [here](http://subliminal.readthedocs.org/en/latest/api/cli.html#module-subliminal.cli)\n"
+      },
+      {
+        "number": 587,
+        "title": "add help to click argument",
+        "body": "I would like to be able to specify help on positional arguments. \n\n``` Python\n\n@click.group()\ndef cli():\n    click.echo(u'shellfoundry - CloudShell shell command-line tool')\n    pass\n\n@cli.command()\n@click.argument(u'name', help='Shell name to be created')\n@click.argument(u'template', default=u'default', help='Template to be used')\ndef new(name, template):\n    \"\"\"\n    Create a new shell based on a template.\\r\\n\n    \"\"\"\n    NewCommandExecutor().new(name, template)\n```\n\nThe above code throws the below exception:\n\n> Traceback (most recent call last):\n>   File \"C:\\Python27\\lib\\runpy.py\", line 162, in _run_module_as_main\n>     \"__main__\", fname, loader, pkg_name)\n>   File \"C:\\Python27\\lib\\runpy.py\", line 72, in _run_code\n>     exec code in run_globals\n>   File \"c:\\work\\GitHub\\shellfoundry\\shellfoundry__main__.py\", line 6, in <module>\n>     from bootstrap import cli\n>   File \"shellfoundry\\bootstrap.py\", line 36, in <module>\n>     @click.argument(u'template', default=u'default', help='Template to be used')\n>   File \"C:\\Python27\\lib\\site-packages\\click\\decorators.py\", line 151, in decorator\n>     _param_memo(f, ArgumentClass(param_decls, **attrs))\n>   File \"C:\\Python27\\lib\\site-packages\\click\\core.py\", line 1693, in __init__\n>     Parameter.**init**(self, param_decls, required=required, **attrs)\n> TypeError: **init**() got an unexpected keyword argument 'help'\n"
+      },
+      {
+        "number": 1049,
+        "title": "@click.argument don't support help parameter",
+        "body": "```python\r\n@click.command()\r\n@click.argument(\"arg\", help=\"help message\")\r\ndef hello(arg):\r\n    pass\r\n\r\nhello()\r\n```\r\n\r\nThe error message\r\n```\r\nTraceback (most recent call last):\r\n  File \"x.py\", line 7, in <module>\r\n    @click.argument(\"arg\", help=\"help message\")\r\n  File \"/Users/ralph-wang/.pyenv/py3/lib/python3.6/site-packages/click/decorators.py\", line 151, in decorator\r\n    _param_memo(f, ArgumentClass(param_decls, **attrs))\r\n  File \"/Users/ralph-wang/.pyenv/py3/lib/python3.6/site-packages/click/core.py\", line 1699, in __init__\r\n    Parameter.__init__(self, param_decls, required=required, **attrs)\r\nTypeError: __init__() got an unexpected keyword argument 'help'\r\n```\r\n\r\nIt seems that we don't support help message in _argument_. Is that designed for?"
+      },
+      {
+        "number": 1552,
+        "title": "Inconsistent support of help keyword for @click.argument",
+        "body": "I can't think of any rationale for not having some help on command arguments, as this is the most basic requirement of such cli library.\r\nSo I hope I misused / did not understand how this library works.\r\n\r\n---\r\n### Expected Behavior\r\nWhen a command is decorated with @click.argument that contain a \"help\", an exception \"unexpected keyword help\" is raised.\r\n\r\nNote that @click.option does accept the 'help' argument and the documentation says:\r\n\r\nFor @argument:\r\n\r\nclick.argument(*param_decls, **attrs)\r\nAttaches an argument to the command. All positional arguments are passed as parameter declarations to Argument; all keyword arguments are forwarded unchanged (except cls). This is equivalent to creating an Argument instance manually and attaching it to the Command.params list.\r\n\r\nand:\r\n\r\nclass click.Argument(param_decls, required=None, **attrs)\r\nArguments are positional parameters to a command. They generally provide fewer features than options but can have infinite nargs and are required by default.\r\n\r\nAll parameters are passed onwards to the parameter constructor.\r\n\r\nFor @option:\r\n\r\nclick.option(*param_decls, **attrs)\r\nAttaches an option to the command. All positional arguments are passed as parameter declarations to Option; all keyword arguments are forwarded unchanged (except cls). This is equivalent to creating an Option instance manually and attaching it to the Command.params list.\r\n\r\nclass click.Option(param_decls=None, show_default=False, prompt=False, confirmation_prompt=False, hide_input=False, is_flag=None, flag_value=None, multiple=False, count=False, allow_from_autoenv=True, type=None, **help=None**, hidden=False, show_choices=True, show_envvar=False, **attrs)\r\nOptions are usually optional values on the command line and have **some extra features that arguments don\u2019t have**.\r\n\r\n**The documentaiton is ambiguous, and there is no reason that help strings are limited to optional arguments. This functionality should be at the Parameter level and automatically inherited**\r\n\r\n```python\r\nimport click\r\n\r\n@click.command(name=\"cli\")\r\n@click.argument(\"test\", help=\"A helper for test argument\")\r\ndef myfunc(test):\r\n  pass\r\n\r\nmyfunc()\r\n```\r\n\r\n### Actual Behavior\r\n\r\nError unexpected \"help\" keyword argument\r\n```pytb\r\nTraceback (most recent call last):\r\n  File \"/home/chris/.conda/envs/pe/lib/python3.6/site-packages/IPython/core/interactiveshell.py\", line 3331, in run_code\r\n    exec(code_obj, self.user_global_ns, self.user_ns)\r\n  File \"<ipython-input-3-c99a68152a86>\", line 2, in <module>\r\n    @click.argument(\"test\", help=\"A helper for test argument\")\r\n  File \"/home/chris/.conda/envs/pe/lib/python3.6/site-packages/click/decorators.py\", line 168, in decorator\r\n    _param_memo(f, ArgumentClass(param_decls, **attrs))\r\n  File \"/home/chris/.conda/envs/pe/lib/python3.6/site-packages/click/core.py\", line 1984, in __init__\r\n    Parameter.__init__(self, param_decls, required=required, **attrs)\r\nTypeError: __init__() got an unexpected keyword argument 'help'\r\n```\r\n\r\n### Environment\r\n\r\n* Python version: 3.6\r\n* Click version: 7.1.2 (build pyh9f0ad1d_0 on conda-forge)\r\n"
+      },
+      {
+        "number": 2983,
+        "title": "Add `help` to argument parameter",
+        "body": "We are now open to a PR for adding a help kwarg to arguments in the same way that there is for options and adjusting the help pages to account for this. \n\n[Help Pages](https://click.palletsprojects.com/en/stable/documentation/#help-pages)\n\n\n```\n@click.command()\n@click.argument('name', help='The name to print')\n@click.option('--count', default=1, help='number of greetings')\ndef hello(name: str, count: int):\n    \"\"\"This script prints hello and a name one or more times.\"\"\"\n    for x in range(count):\n        if name:\n            click.echo(f\"Hello {name}!\")\n        else:\n            click.echo(\"Hello!\")\n```"
+      }
+    ],
+    "files": [
+      "src/click/core.py"
+    ]
+  },
+  {
+    "pr": 3470,
+    "merged": "2026-05-18T21:02:53Z",
+    "base": "e0d1678ebc10cc663f2bc1973e0399b31415f8db",
+    "issues": [
+      {
+        "number": 2899,
+        "title": "running tests in parallel with `tox p` fails",
+        "body": "Running tests in parallel with `tox p` fails, meaning I have to run all local test envs serially right now. It seems that the detected terminal environment is different in parallel mode, causing the pager tests to fail.\n\n```\nFAILED tests/test_utils.py::test_echo_via_pager[test0-cat] - AssertionError: Unexpected pager output in test case 'Plain string argument'\n```"
+      }
+    ],
+    "files": [
+      "src/click/_compat.py"
+    ]
+  },
+  {
+    "pr": 3466,
+    "merged": "2026-05-18T19:16:43Z",
+    "base": "b8b9ffeb5d012f5d041685c81152636bf596cf72",
+    "issues": [
+      {
+        "number": 3277,
+        "title": "zsh completion setup fails with 'parse error near elif'",
+        "body": "  When setting up zsh on the back of git for Windows bash shell, zsh throws a parse error when setting up autocomplete.\n                                              \n  Note: using this in a Python venv, but other aspects of the zsh command line are working.\n                                                                                                                                                                                                                           \n  The zsh in use is the msys2 release: https://packages.msys2.org/packages/zsh?repo=msys&variant=x86_64                                                                                                                    \n   \n  ## Minimal Reproduction\n\n  https://github.com/msaipraneeth/click-tuple-param\n                                                                                                                                                                                                                        \n  Enable autocompletion:                                                                                                                                                                                                   \n                                                                                                                                                                                                                           \n  ```bash\n  eval \"$(_TUPLE_PARAM_COMPLETE=zsh_source tuple-param)\"                                                                                                                                                                   \n   ```                                        \n  \n```bash\nError:                                  \n\n  zsh: parse error near `elif'                                                                                                                                                                                             \n```   \n                  \n  The command should register zsh completion without errors.\n\n  Environment:\n\n  - Python version: 3.11\n  - Click version: 8.3.1\n"
+      }
+    ],
+    "files": [
+      "src/click/shell_completion.py"
+    ]
+  },
+  {
+    "pr": 3434,
+    "merged": "2026-05-16T15:53:40Z",
+    "base": "7c99ebe23b931f27562d926814423cce85fd9766",
+    "issues": [
+      {
+        "number": 3360,
+        "title": "Empty output from `HelpFormatter.write_usage` for a program without arguments",
+        "body": "If no `args` are passed to `HelpFormatter.write_usage`, the Usage line is not printed.\n\n### Reproduction\n\n```python\nimport click\n\nf = click.HelpFormatter()\nf.write_usage(\"program\")\nprint(f.getvalue())\n```\n<!--\nDescribe how to replicate the bug.\n\nInclude a minimal reproducible example that demonstrates the bug.\nInclude the full traceback if there was an exception.\n-->\n\n### Expected output\n```\nUsage: program\n```\n\n### Actual output\n(an empty line)\n\n### Environment\n\n- Python version: 3.12.3\n- Click version: 8.3.1\n\n### Additional information\n\nWe use `click` for a CLI program with interactive mode. We are about to use `click.HelpFormatter` to print help for internal commands, some of which do not accept any arguments (`exit`, for example)."
+      }
+    ],
+    "files": [
+      "src/click/formatting.py"
+    ]
+  },
+  {
+    "pr": 3404,
+    "merged": "2026-05-16T04:44:49Z",
+    "base": "3619563d9bf8763360d3f0d95eb76e43f26dea5e",
+    "issues": [
+      {
+        "number": 3403,
+        "title": "\"default\" behaviour in Click 8.3.x changes with enable/disable boolean flag pair",
+        "body": "In click 8.2.1, defining a boolean option with both a \"enable\" and \"disable\" flag option works with the following logic:\n```\nimport click\n\n@click.command(\"foo\")\n@click.option(\"--without-xyz\", \"enable_xyz\", flag_value=False)\n@click.option(\"--with-xyz\", \"enable_xyz\", flag_value=True, default=True)\ndef foo(enable_xyz):\n    print(f\"enable_xyz = {enable_xyz}\")\n\nfoo()\n```\n\nWith this code, using click 8.2.1:\n* `python foo.py --with-xyz` returns True\n* `python foo.py --without-xyz` returns False\n* `python foo.py --with-xyz --without-xyz` returns False\n* `python foo.py --without-xyz --with-xyz` returns True\n* `python foo.py` returns False\n\nIn click 8.3.0, the output is the same for every case except the \"default\"  case - `python foo.py` returns True.\n\nThis is an extension of #3111; this [pattern is used in MkDocs](https://github.com/mkdocs/mkdocs/blob/2862536793b3c67d9d83c33e0dd6d50a791928f8/mkdocs/__main__.py#L257) (as of MkDocs 1.6.1) (see mkdocs/mkdocs#4032).\n\nHowever, the fix for #3111 (#3239) doesn't fix this edge case.\n\nThe Properdocs fork of MkDocs [has worked around the issue](https://github.com/ProperDocs/properdocs/pull/14/files).\n\nEnvironment:\n\n- Python version: 3.12, 3.13, 3.14\n- Click version: 8.3.0, 8.3.3\n"
+      }
+    ],
+    "files": [
+      "src/click/core.py"
+    ]
+  },
+  {
+    "pr": 3391,
+    "merged": "2026-05-16T04:57:46Z",
+    "base": "ba745ac64037b7d4cdd0abce10446c0a2861935f",
+    "issues": [
+      {
+        "number": 737,
+        "title": "Enable CliRunner to echo output to stdout/stderr",
+        "body": "I'm driving my `CliRunner` testing from pytest. pytest will capture stdout/stderr by default, and display them when an assertion fails. As `CliRunner` captures all of the output itself, I don't get any guidance as to what my application has done on failure, without adding explicit debugging code to each assertion.\r\n\r\nI'd like to be able to do something like `CliRunner(echo=True)` so that I get the output of its run both in its attributes and actually written to stdout/stderr."
+      },
+      {
+        "number": 854,
+        "title": "`CliRunner` does not capture `logging` output on `stdout`",
+        "body": "Is this expected?\r\n\r\nIt feels like a missing feature, so I'd be happy to provide it giving some pointers.\r\n\r\nMy test:\r\n```py\r\ndef test_cli_run_with_args(runner):\r\n    result = runner.invoke(cli.main, ['run', 'printf', '%s', '--'])\r\n    \u2026\r\n```\r\n\r\nAnd in the `run` command I have:\r\n\r\n```py\r\nlogger.warn('The temporary profile file (%s) has not been created.',\r\n            profile_file_name)\r\n```\r\n\r\nWhere `logger` is `logger = logging.getLogger('covimerage')`, which gets setup in `__init__.py`:\r\n```py\r\nlogger = logging.getLogger('covimerage')\r\nlogger.setLevel(logging.INFO)\r\nlogger.addHandler(logging.StreamHandler(sys.stdout))\r\n```\r\n\r\nWhen run manually the warning shows up.\r\n\r\nIt also shows up in pytest's `Captured stdout call`."
+      },
+      {
+        "number": 2468,
+        "title": "Cannot test output to `stderr`",
+        "body": "I am not entierely sure this is a bug or more a consequence of how the testing support is integrated into click.\r\n\r\nHere is my scenario: I am writing a small shell script that outputs an error message to stderr by calling `sys.exit(some_string)`. This is fine, if perhaps a bit unintuitive that I have to check `result.exception` for this instead of `result.stderr`.\r\n\r\nHowever earlier the program configures the logging package with `logging.basicConfig(level=logging.INFO)`. In my testing, as well as how I read the documentation this should mean that all output from `logging.warning('Fnord')` and similar logging should be printed to stderr.\r\n\r\nThey are however _not_ accessible via `result.stderr`.\r\n\r\nSeveral reasons come to mind: I am testing via pytest, which does log capturing, so I guess that it just captures the log messages, due to the code in question being called in process, not via `subprocess.run()`.\r\n\r\n```python\r\nimport logging\r\n\r\nimport click\r\nfrom click.testing import CliRunner\r\n\r\n\r\ndef test_reproduction():\r\n    @click.command\r\n    def main():\r\n        logging.basicConfig(level=logging.INFO)\r\n        logging.error('fnord')\r\n    runner = CliRunner(mix_stderr=False)\r\n    result = runner.invoke(main, [])\r\n    assert 'fnord' in result.stderr\r\n```\r\n\r\nI'm not quite sure how to achieve this, but I would like to not have to care in unit tests about what pytest or another test framework does and get the log messages the way I configured them. Because in essence this means that it is not easily testable that logging is wired correctly to print to stderr in the cli application.\r\n\r\nEnvironment:\r\n\r\n- Python version: 3.11.2\r\n- Click version: 8.1.3\r\n- pytest version: 7.2.2"
+      },
+      {
+        "number": 2497,
+        "title": "`CliRunner.invoke` doesn't capture `stdout` from `logging`",
+        "body": "The result of `CliRunner().invoke` doesn't capture `stdout` logs from `logging` loggers.\r\n\r\nExample:\r\n\r\n```python3\r\n# capture.py\r\nimport logging\r\nimport sys\r\n\r\nimport click\r\nfrom click.testing import CliRunner\r\n\r\n\r\ndef test_output():\r\n    handler = logging.StreamHandler(sys.stdout)\r\n    logger = logging.getLogger(\"default\")\r\n    logger.addHandler(handler)\r\n    logger.setLevel(logging.INFO)\r\n    sample_log = \"Info log from the default logger.\"\r\n\r\n    @click.command()\r\n    def cli():\r\n        logger.info(sample_log)\r\n\r\n    runner = CliRunner()\r\n    result = runner.invoke(cli)\r\n    assert result.exit_code == 0\r\n    assert result.output == sample_log\r\n```\r\n\r\nThen to verify that the capture doesn't work:\r\n\r\n\r\n```bash\r\n$ pytest capture.py -vv\r\n======================================================== test session starts ========================================================\r\nplatform linux -- Python 3.11.2, pytest-7.2.2, pluggy-1.0.0 -- <...>/venv/bin/python\r\ncachedir: .pytest_cache\r\nrootdir: <...>\r\ncollected 1 item                                                                                                                    \r\n\r\ncapture.py::test_output FAILED                                                                                                [100%]\r\n\r\n============================================================= FAILURES ==============================================================\r\n____________________________________________________________ test_output ____________________________________________________________\r\n\r\n    def test_output():\r\n        handler = logging.StreamHandler(sys.stdout)\r\n        logger = logging.getLogger(\"default\")\r\n        logger.addHandler(handler)\r\n        logger.setLevel(logging.INFO)\r\n        sample_log = \"Info log from the default logger.\"\r\n    \r\n        @click.command()\r\n        def cli():\r\n            logger.info(sample_log)\r\n    \r\n        runner = CliRunner()\r\n        result = runner.invoke(cli)\r\n        assert result.exit_code == 0\r\n>       assert result.output == sample_log\r\nE       AssertionError: assert '' == 'Info log from the default logger.'\r\nE         - Info log from the default logger.\r\n\r\ncapture.py:22: AssertionError\r\n------------------------------------------------------- Captured stdout call --------------------------------------------------------\r\nInfo log from the default logger.\r\n--------------------------------------------------------- Captured log call ---------------------------------------------------------\r\nINFO     default:capture.py:17 Info log from the default logger.\r\n====================================================== short test summary info ======================================================\r\nFAILED capture.py::test_output - AssertionError: assert '' == 'Info log from the default logger.'\r\n========================================================= 1 failed in 0.10s =========================================================\r\n\r\n```\r\nFrom the above one can see that the content of `result.output` is an empty string, but judging from the `stdout` content captured by the test it should be `\"Info log from the default logger.\"`.\r\n\r\nEnvironment:\r\n\r\n- Python version: 3.11.2\r\n- Click version: 8.0.4\r\n"
+      },
+      {
+        "number": 2761,
+        "title": "`CliRunner.invoke` doesn't capture `stdout` from `logging`",
+        "body": "This is a revival of https://github.com/pallets/click/issues/2497\r\n\r\nI am hitting the issue described in that issue when using CliRunner. It is preventing me from being able to test the stdout and stderr of my click CLI commands.\r\n\r\nThe previous issue was closed with @davidism saying \"Duplicate of existing issues about pretest's logging capture.\" Since I am unable to comment on that issue, I am creating a new one.\r\n\r\nI would love to be pointed at the referenced duplicate issue so I can understand better what the issue and solutions are.\r\n\r\nIdeally I would love to see some kind of workaround documented: Is there a way I can use python's builtin `logging` library in a way that would allow CliRunner to capture the output?\r\n\r\n"
+      }
+    ],
+    "files": [
+      "src/click/testing.py"
+    ]
+  },
+  {
+    "pr": 3364,
+    "merged": "2026-04-29T06:41:19Z",
+    "base": "8a2b48901a08b3d2ec3a9bbd151948a9765368c6",
+    "issues": [
+      {
+        "number": 2745,
+        "title": "Modifying `default_map` in callback behaves differently between click 7.1.2 and 8.0.0",
+        "body": "Hi,\r\n\r\nI'm trying to upgrade an application from click 7 to click 8 but I'm running into issues.\r\nI was able to reduce the issue to a minimal reproducible example.\r\n\r\nThe following program behaves differently in 7.1.2 and 8.0.0\r\n\r\n```\r\nimport click\r\n\r\ndef load_settings(ctx, param, value):\r\n    # breakpoint()\r\n    if (value is not None):\r\n        ctx.default_map['general_foo'] = value + 'foo'\r\n        ctx.default_map['general_bar'] = value + 'bar'\r\n\r\ndef sanitize_foo(ctx, param, val):\r\n    click.echo('sanitizing foo')\r\n    return val\r\n\r\ndef sanitize_bar(ctx, param, val):\r\n    click.echo('sanitizing bar')\r\n    return val\r\n\r\ndef print_help(ctx, param, value):\r\n    if value:\r\n        ctx.exit()\r\n\r\n@click.command()\r\n@click.option('--general-foo', '--foo', default=None, nargs=2, callback=sanitize_foo)\r\n@click.option('--general-bar', '--bar', default=None, callback=sanitize_bar)\r\n@click.option('--settings', callback=load_settings, default=None, is_eager=True)\r\n@click.pass_context\r\ndef hello(ctx, settings, general_bar, general_foo):\r\n    click.echo(general_foo)\r\n    click.echo(general_bar)\r\n\r\n@click.group()\r\n@click.option('--settings', hidden=True)\r\n@click.pass_context\r\ndef cli(ctx, settings):\r\n    ctx.default_map['hello'] = { 'settings': settings }\r\n\r\ncli.add_command(hello)\r\n\r\nif __name__ == '__main__':\r\n    cli(default_map={})\r\n```\r\n\r\nIn click 7.1.2:\r\n```\r\n(.venv) dezsiszabi@SZABI-PC:~/projects/click-test$ python3 main.py hello --settings hello\r\nsanitizing foo\r\nsanitizing bar\r\n('h', 'e', 'l', 'l', 'o', 'f', 'o', 'o')\r\nhellobar\r\n```\r\n\r\nIn click 8.0.0 (and later):\r\n```\r\n(.venv) dezsiszabi@SZABI-PC:~/projects/click-test$ python3 main.py hello --settings hello\r\nUsage: main.py hello [OPTIONS]\r\nTry 'main.py hello --help' for help.\r\n\r\nError: Invalid value for '--general-foo' / '--foo': Value must be an iterable.\r\n```\r\n\r\nI assume this difference was introduced intentionally, but I'm having a hard time adapting my code and even after reading the changelog multiple times I'm not sure which change in 8.0.0 is causing it exactly.\r\n\r\nNote: the application is basically trying to do this https://jwodder.github.io/kbits/posts/click-config/\r\nI assume the original developer of the application used this guide as well, but unfortunately this is now breaking with 8.0.0 :)\r\n\r\nAny help is appreciated.\r\n\r\nEnvironment:\r\n\r\n- Python version: 3.12.3\r\n- Click version: 8.0.0 to latest\r\n"
+      }
+    ],
+    "files": [
+      "src/click/core.py"
+    ]
+  },
+  {
+    "pr": 3363,
+    "merged": "2026-04-29T06:47:36Z",
+    "base": "c8da1fcc2cb4523c1fb5bef7f0ca82394dde1efd",
+    "issues": [
+      {
+        "number": 2012,
+        "title": "`flag_value` is passed through `ParamType.convert`",
+        "body": "In upgrading from click 7.1.2 to 8.0.1, our click-based CLI started failing with type errors. We have click options whose default values are classes, and as of 8.0.1 they're being converted to strings.\n\nThis script is able to reproduce the behavior change:\n\n```python\nimport click\n\nclass Class1:\n    pass\n\nclass Class2:\n    pass\n\n@click.command()\n@click.option(\"--cls1\", \"config_cls\", flag_value=Class1, default=True)\n@click.option(\"--cls2\", \"config_cls\", flag_value=Class2)\ndef test(config_cls):\n    print(config_cls)\n    print(type(config_cls))\n\nif __name__ == \"__main__\":\n    test()\n\n```\n\nBehavior with click 7.1.2:\n```shell-session\n# pip freeze | grep click\nclick==7.1.2\n# python test.py\n<class '__main__.Class1'>\n<class 'type'>\n```\n\nBehavior with 8.0.1:\n```shell-session\n# pip freeze | grep click\nclick==8.0.1\n# python test.py\n<class '__main__.Class1'>\n<class 'str'>\n```\n\nThe type of `config_cls` should be the class we specified, not 'str'.\n\n\nEnvironment:\n\n- Python version: 3.9\n- Click version: 8.0.1\n"
+      }
+    ],
+    "files": [
+      "src/click/core.py"
+    ]
+  },
+  {
+    "pr": 3328,
+    "merged": "2026-04-16T08:23:20Z",
+    "base": "8c95c73bd5ef89eac638f85f1904a104ba4b1a32",
+    "issues": [
+      {
+        "number": 2836,
+        "title": "`show_default` as a string isn't used in prompts as the default shown",
+        "body": "The behavior of `click.Option(\"--name\", default=\"default\", show_default=\"show_default\", prompt=True)` is different for the help text and for the prompt.\r\n\r\nHelp: \ud83d\udc4d \r\n```\r\nUsage: foo.py [OPTIONS]\r\n\r\nOptions:\r\n  --name TEXT  [default: (show_default)]\r\n  --help       Show this message and exit.\r\n```\r\n\r\nPrompt: \ud83d\udc4e \r\n```\r\nName [default]:\r\n```\r\n\r\nIdeally, this would also show the `show_default`:\r\n```\r\nName [show_default]:\r\n```\r\n\r\nEnvironment:\r\n\r\n- Python version: 3.11.6\r\n- Click version: 8.1.6\r\n"
+      }
+    ],
+    "files": [
+      "src/click/core.py",
+      "src/click/termui.py"
+    ]
+  },
+  {
+    "pr": 3299,
+    "merged": "2026-04-08T21:30:46Z",
+    "base": "04ef3a6f473deb2499721a8d11f92a7d2c0912f2",
+    "issues": [
+      {
+        "number": 3298,
+        "title": "semver.Version as default causing an error",
+        "body": "Any instance of `semver.Version` set as `default` in an option will lead to an error when Click tries to show it in the help text.\nThe problem seems to be that `Version` allows comparison to strings, and Click, when building the help text, tries to check the default value against an empty string `\"\"`, which cannot be parsed by `semver.Version`:\n\n```\n  File \".venv/lib/python3.12/site-packages/click/core.py\", line 3091, in get_help_extra\n    elif default_value == \"\":\n         ^^^^^^^^^^^^^^^^^^^\n  File \".venv/lib/python3.12/site-packages/semver/version.py\", line 52, in wrapper\n    return operator(self, other)\n           ^^^^^^^^^^^^^^^^^^^^^\n  File \".venv/lib/python3.12/site-packages/semver/version.py\", line 467, in __eq__\n    return self.compare(other) == 0\n           ^^^^^^^^^^^^^^^^^^^\n  File \".venv/lib/python3.12/site-packages/semver/version.py\", line 394, in compare\n    other = cls.parse(other)\n            ^^^^^^^^^^^^^^^^\n  File \".venv/lib/python3.12/site-packages/semver/version.py\", line 644, in parse\n    raise ValueError(f\"{version} is not valid SemVer string\")\nValueError:  is not valid SemVer string\n```\n\nThis can be replicated with the following code by trying to print the help text:\n\n<details>\n\n```python\nimport click\nfrom semver import Version\n\n\nclass SemverType(click.ParamType):\n    name = \"semver\"\n\n    def convert(self, value: str | Version, param: click.Parameter | None, ctx: click.Context | None) -> Version:\n        if isinstance(value, Version):\n            return value\n\n        try:\n            return Version.parse(value)\n        except ValueError as e:\n            raise self.fail(str(e), param, ctx) from e\n\n\n@click.command()\n@click.option(\n    \"--version\",\n    type=SemverType(),\n    default=Version(1, 0, 0),\n    show_default=True,\n)\ndef cli(version: Version | None) -> None:\n    print(version)\n\n\nif __name__ == \"__main__\":\n    cli()\n```\n\n</details>\n\nBy quickly inspecting the code, I'd say this could be fixed by checking whether `default_value` is actually a string before comparing it to `\"\"`. \n\nEnvironment:\n\n- Python version: 3.12\n- Click version: 8.3.1\n- semver version: 3.0.4\n"
+      }
+    ],
+    "files": [
+      "src/click/core.py"
+    ]
+  },
+  {
+    "pr": 3256,
+    "merged": "2026-05-14T05:01:10Z",
+    "base": "fc6c7c47edd6110b6bd5a1a5297b2035214b0cd1",
+    "issues": [
+      {
+        "number": 2809,
+        "title": "`@click.Option` with `'hide_input' = True` (used for password) and custom `type` parameter doesn't show custom error message",
+        "body": "I use @click.Option with 'hide_input' = True and custom 'type' parameter for password prompt with raise click.BadParameter (it inheriths class UsageError). And if the password failed the code doesn't show custom error message, but standard message \"Error: The value you entered was invalid\"\n\nStandard message comes from termui.py file: ~172 line - \n```python\n        except UsageError as e:\n            if hide_input:\n                echo(_(\"Error: The value you entered was invalid.\"), err=err)\n            else:\n                echo(_(\"Error: {e.message}\").format(e=e), err=err)  # noqa: B306\n            continue\n```\nBecause it checks hide_input parameter and if it True (and it is really True as i hide_input because of the password) it give the error \"Error: The value you entered was invalid\". When hide_input is False - it gives me my custom message.\n\nIf i use click.ClickException exception class it give me my error, but stops the promt, so i have to start from the beginning.\nIf i make hide_input = False - the password is visible on the screen and i recieve my custom message. But it is wrong for password entry.\n\nHere is the example how to replicate my error. \nRun the code and enter \"1234\".\nThe message i expect \"Error: Your password is week. Use 'Minimum eight characters, at least one letter and one number\"\n\n```python\nimport click\nimport re\n\nclass PassRequirement(click.ParamType):\n    \"\"\"Click check class for password\"\"\"\n\n    name = \"Password requirements\"\n\n    def convert(self, value, param, ctx):\n        pw_req = \"Minimum eight characters, at least one letter and one number\"\n        pw_strength = r\"^(?=.*[A-Za-z])(?=.*\\d)[A-Za-z\\d]{8,}$\"\n\n        if re.match(pw_strength, value):\n            return value\n\n        self.fail(f\"Your password is week. Use {pw_req!r}\", param, ctx)\n\n    def fail(self, message=\"\", param=None, ctx=None):\n        raise click.BadParameter(message, ctx, param)\n        # raise click.ClickException(message) - # works well, shows my message, but stops the promt, so i have to start the command from the beginning.\n\nPASS_REQUIREMENT = PassRequirement()\n\n@click.command()\n@click.option(\"-password\", help=\"Password\", prompt=True, confirmation_prompt=True, hide_input=True,\n              type=PASS_REQUIREMENT)\ndef pw(password):\n    print(f'PASSWORD: {password}')\n\n\nif __name__ == '__main__':\n    pw()\n\n```\n\nEnvironment:\n- Python version: 3.12.7\n- Click version: 8.1.7\n"
+      }
+    ],
+    "files": [
+      "src/click/termui.py"
+    ]
+  },
+  {
+    "pr": 3248,
+    "merged": "2026-04-16T08:28:18Z",
+    "base": "8c95c73bd5ef89eac638f85f1904a104ba4b1a32",
+    "issues": [
+      {
+        "number": 2879,
+        "title": "Reorder ParameterSource",
+        "body": "Please consider sorting ParameterSource in order of \"explicitness\", as this\nwould make it easier to test for how explicit a parameter is.\n\nCurrently, the values are:\n\n1. COMMANDLINE\n2. ENVIRONMENT\n3. DEFAULT\n4. DEFAULT_MAP\n5. PROMPT\n\nIf I want to test whether a parameter has been explicitly provided, I need to\ntest whether that is not `DEFAULT` and not `DEFAULT_MAP`.\n\nConsider this order instead:\n\n1. PROMPT\n2. COMMANDLINE\n3. ENVIRONMENT\n4. DEFAULT_MAP\n5. DEFAULT\n\nNow I can test `x < DEFAULT_MAP`. And if https://github.com/pallets/click/discussions/2878 goes anywhere, `CONFIGFILE` could be slotted in before `DEFAULT_MAP`.\n"
+      }
+    ],
+    "files": [
+      "src/click/__init__.py",
+      "src/click/core.py"
+    ]
+  },
+  {
+    "pr": 3244,
+    "merged": "2026-04-16T08:06:04Z",
+    "base": "878de46100e9c29aea9dab5b385b8116863cb5e3",
+    "issues": [
+      {
+        "number": 2412,
+        "title": "`CliRunner` causes `subprocess.run(..., stdout=sys.stderr)` to raise `UnsupportedOperation`",
+        "body": "``` console\r\n$ tree\r\n.\r\n\u251c\u2500\u2500 Pipfile\r\n\u251c\u2500\u2500 Pipfile.lock\r\n\u251c\u2500\u2500 sscce.py\r\n\u2514\u2500\u2500 test_sscce.py\r\n\r\n0 directories, 4 files\r\n```\r\n<details>\r\n<summary>Pipfile(.lock)</summary>\r\n\r\n``` toml\r\n# Pipfile\r\n[[source]]\r\nurl = \"https://pypi.org/simple\"\r\nverify_ssl = true\r\nname = \"pypi\"\r\n\r\n[packages]\r\nclick = {version = \"*\"}\r\npytest = {version = \"*\"}\r\n\r\n[dev-packages]\r\n\r\n[requires]\r\npython_version = \"3.8\"\r\n```\r\n``` json\r\n{\r\n    \"_meta\": {\r\n        \"hash\": {\r\n            \"sha256\": \"bf73778e75cb7de62f2ca45f686cd2b85cca37b4ab33417a54b77cc8a6ff3f97\"\r\n        },\r\n        \"pipfile-spec\": 6,\r\n        \"requires\": {\r\n            \"python_version\": \"3.8\"\r\n        },\r\n        \"sources\": [\r\n            {\r\n                \"name\": \"pypi\",\r\n                \"url\": \"https://pypi.org/simple\",\r\n                \"verify_ssl\": true\r\n            }\r\n        ]\r\n    },\r\n    \"default\": {\r\n        \"attrs\": {\r\n            \"hashes\": [\r\n                \"sha256:29adc2665447e5191d0e7c568fde78b21f9672d344281d0c6e1ab085429b22b6\",\r\n                \"sha256:86efa402f67bf2df34f51a335487cf46b1ec130d02b8d39fd248abfd30da551c\"\r\n            ],\r\n            \"markers\": \"python_version >= '3.5'\",\r\n            \"version\": \"==22.1.0\"\r\n        },\r\n        \"click\": {\r\n            \"hashes\": [\r\n                \"sha256:7682dc8afb30297001674575ea00d1814d808d6a36af415a82bd481d37ba7b8e\",\r\n                \"sha256:bb4d8133cb15a609f44e8213d9b391b0809795062913b383c62be0ee95b1db48\"\r\n            ],\r\n            \"index\": \"pypi\",\r\n            \"markers\": null,\r\n            \"version\": \"==8.1.3\"\r\n        },\r\n        \"exceptiongroup\": {\r\n            \"hashes\": [\r\n                \"sha256:542adf9dea4055530d6e1279602fa5cb11dab2395fa650b8674eaec35fc4a828\",\r\n                \"sha256:bd14967b79cd9bdb54d97323216f8fdf533e278df937aa2a90089e7d6e06e5ec\"\r\n            ],\r\n            \"markers\": \"python_version < '3.11'\",\r\n            \"version\": \"==1.0.4\"\r\n        },\r\n        \"iniconfig\": {\r\n            \"hashes\": [\r\n                \"sha256:011e24c64b7f47f6ebd835bb12a743f2fbe9a26d4cecaa7f53bc4f35ee9da8b3\",\r\n                \"sha256:bc3af051d7d14b2ee5ef9969666def0cd1a000e121eaea580d4a313df4b37f32\"\r\n            ],\r\n            \"version\": \"==1.1.1\"\r\n        },\r\n        \"packaging\": {\r\n            \"hashes\": [\r\n                \"sha256:dd47c42927d89ab911e606518907cc2d3a1f38bbd026385970643f9c5b8ecfeb\",\r\n                \"sha256:ef103e05f519cdc783ae24ea4e2e0f508a9c99b2d4969652eed6a2e1ea5bd522\"\r\n            ],\r\n            \"markers\": \"python_version >= '3.6'\",\r\n            \"version\": \"==21.3\"\r\n        },\r\n        \"pluggy\": {\r\n            \"hashes\": [\r\n                \"sha256:4224373bacce55f955a878bf9cfa763c1e360858e330072059e10bad68531159\",\r\n                \"sha256:74134bbf457f031a36d68416e1509f34bd5ccc019f0bcc952c7b909d06b37bd3\"\r\n            ],\r\n            \"markers\": \"python_version >= '3.6'\",\r\n            \"version\": \"==1.0.0\"\r\n        },\r\n        \"pyparsing\": {\r\n            \"hashes\": [\r\n                \"sha256:2b020ecf7d21b687f219b71ecad3631f644a47f01403fa1d1036b0c6416d70fb\",\r\n                \"sha256:5026bae9a10eeaefb61dab2f09052b9f4307d44aee4eda64b309723d8d206bbc\"\r\n            ],\r\n            \"markers\": \"python_full_version >= '3.6.8'\",\r\n            \"version\": \"==3.0.9\"\r\n        },\r\n        \"pytest\": {\r\n            \"hashes\": [\r\n                \"sha256:892f933d339f068883b6fd5a459f03d85bfcb355e4981e146d2c7616c21fef71\",\r\n                \"sha256:c4014eb40e10f11f355ad4e3c2fb2c6c6d1919c73f3b5a433de4708202cade59\"\r\n            ],\r\n            \"index\": \"pypi\",\r\n            \"markers\": null,\r\n            \"version\": \"==7.2.0\"\r\n        },\r\n        \"tomli\": {\r\n            \"hashes\": [\r\n                \"sha256:939de3e7a6161af0c887ef91b7d41a53e7c5a1ca976325f429cb46ea9bc30ecc\",\r\n                \"sha256:de526c12914f0c550d15924c62d72abc48d6fe7364aa87328337a31007fe8a4f\"\r\n            ],\r\n            \"markers\": \"python_version < '3.11'\",\r\n            \"version\": \"==2.0.1\"\r\n        }\r\n    },\r\n    \"develop\": {}\r\n}\r\n```\r\n\r\n</details>\r\n\r\ntl;dr: `click==8.1.3` on Ubuntu 20.04.5 LTS\r\n\r\n``` python\r\n\"\"\"sscce.py\"\"\"\r\nimport subprocess\r\nimport sys\r\n\r\nimport click\r\n\r\n\r\n@click.command\r\ndef main():\r\n    subprocess.run([\"echo\", \"foo\"], stdout=sys.stderr)\r\n\r\n\r\nif __name__ == \"__main__\":\r\n    main()\r\n```\r\n``` python\r\n\"\"\"test_sscce.py\"\"\"\r\nfrom click.testing import CliRunner\r\n\r\nimport sscce\r\n\r\n\r\ndef test_main():\r\n    CliRunner().invoke(sscce.main, [], catch_exceptions=False)\r\n```\r\n``` sh\r\n# pipenv isn't needed unless you want the exact deps I used.\r\npipenv install --deploy\r\npipenv run pytest test_sscce.py\r\n```\r\n```\r\n============================= test session starts ==============================\r\nplatform linux -- Python 3.8.12, pytest-7.2.0, pluggy-1.0.0\r\nrootdir: /tmp/tmp.dR7fnRzrtk\r\ncollected 1 item\r\n\r\ntest_sscce.py F                                                          [100%]\r\n\r\n=================================== FAILURES ===================================\r\n__________________________________ test_main ___________________________________\r\n\r\n    def test_main():\r\n>       CliRunner().invoke(sscce.main, [], catch_exceptions=False)\r\n\r\ntest_sscce.py:8:\r\n_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _\r\n/ifs/home/dtucker/.local/share/virtualenvs/tmp.dR7fnRzrtk-jIAzfqD4/lib/python3.8/site-packages/click/testing.py:408: in invoke\r\n    return_value = cli.main(args=args or (), prog_name=prog_name, **extra)\r\n/ifs/home/dtucker/.local/share/virtualenvs/tmp.dR7fnRzrtk-jIAzfqD4/lib/python3.8/site-packages/click/core.py:1055: in main\r\n    rv = self.invoke(ctx)\r\n/ifs/home/dtucker/.local/share/virtualenvs/tmp.dR7fnRzrtk-jIAzfqD4/lib/python3.8/site-packages/click/core.py:1404: in invoke\r\n    return ctx.invoke(self.callback, **ctx.params)\r\n/ifs/home/dtucker/.local/share/virtualenvs/tmp.dR7fnRzrtk-jIAzfqD4/lib/python3.8/site-packages/click/core.py:760: in invoke\r\n    return __callback(*args, **kwargs)\r\nsscce.py:10: in main\r\n    subprocess.run([\"echo\", \"foo\"], stdout=sys.stderr)\r\n/ifs/home/dtucker/.pyenv/versions/3.8.12/lib/python3.8/subprocess.py:493: in run\r\n    with Popen(*popenargs, **kwargs) as process:\r\n/ifs/home/dtucker/.pyenv/versions/3.8.12/lib/python3.8/subprocess.py:808: in __init__\r\n    errread, errwrite) = self._get_handles(stdin, stdout, stderr)\r\n_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _\r\n\r\nself = <subprocess.Popen object at 0x7f5d37ccfb80>, stdin = None\r\nstdout = <_io.TextIOWrapper name='<stdout>' mode='w' encoding='utf-8'>\r\nstderr = None\r\n\r\n    def _get_handles(self, stdin, stdout, stderr):\r\n        \"\"\"Construct and return tuple with IO objects:\r\n        p2cread, p2cwrite, c2pread, c2pwrite, errread, errwrite\r\n        \"\"\"\r\n        p2cread, p2cwrite = -1, -1\r\n        c2pread, c2pwrite = -1, -1\r\n        errread, errwrite = -1, -1\r\n\r\n        if stdin is None:\r\n            pass\r\n        elif stdin == PIPE:\r\n            p2cread, p2cwrite = os.pipe()\r\n        elif stdin == DEVNULL:\r\n            p2cread = self._get_devnull()\r\n        elif isinstance(stdin, int):\r\n            p2cread = stdin\r\n        else:\r\n            # Assuming file-like object\r\n            p2cread = stdin.fileno()\r\n\r\n        if stdout is None:\r\n            pass\r\n        elif stdout == PIPE:\r\n            c2pread, c2pwrite = os.pipe()\r\n        elif stdout == DEVNULL:\r\n            c2pwrite = self._get_devnull()\r\n        elif isinstance(stdout, int):\r\n            c2pwrite = stdout\r\n        else:\r\n            # Assuming file-like object\r\n>           c2pwrite = stdout.fileno()\r\nE           io.UnsupportedOperation: fileno\r\n\r\n/ifs/home/dtucker/.pyenv/versions/3.8.12/lib/python3.8/subprocess.py:1489: UnsupportedOperation\r\n=========================== short test summary info ============================\r\nFAILED test_sscce.py::test_main - io.UnsupportedOperation: fileno\r\n============================== 1 failed in 0.23s ===============================\r\n```\r\nThe script works fine when invoked directly:\r\n``` console\r\n$ pipenv run python sscce.py > /dev/null\r\nfoo\r\n```"
+      },
+      {
+        "number": 2865,
+        "title": "`CliRunner` terminates with `io.UnsupportedOperation` when using `faulthandler`",
+        "body": "It looks like the output redirection for `CliRunner` doesn't play nicely with Python's `faulthandler` library, as it terminates prematurely with the following backtrace (slightly modified to hide local filesystem details):\n\n```pytb\nTraceback (most recent call last):\n  File \"$CONDA_PREFIX/lib/python3.11/site-packages/click/testing.py\", line 408, in invoke\n    return_value = cli.main(args=args or (), prog_name=prog_name, **extra)\n                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"$CONDA_PREFIX/lib/python3.11/site-packages/click/core.py\", line 1078, in main\n    rv = self.invoke(ctx)\n         ^^^^^^^^^^^^^^^^\n  File \"$CONDA_PREFIX/lib/python3.11/site-packages/click/core.py\", line 1434, in invoke\n    return ctx.invoke(self.callback, **ctx.params)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"$CONDA_PREFIX/lib/python3.11/site-packages/click/core.py\", line 783, in invoke\n    return __callback(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"./test_click.py\", line 12, in main\n    faulthandler.enable()\nio.UnsupportedOperation: fileno\n```\n\nCode for `test_click.py` that replicates the problem:\n\n```python\nimport click\nfrom click.testing import CliRunner\nimport faulthandler\nimport traceback\n\n@click.command()\n@click.option('--flag', type=bool, default=True)\ndef main(flag):\n    print(\"Executing main function...\")\n    if flag:\n      print(\"Registering faulthandler\")\n      faulthandler.enable()\n    print(\"Finished executing main function.\")\n\nif __name__ == '__main__':\n    flag_value = True\n    runner = CliRunner()\n    result = runner.invoke(main, [\"--flag\", flag_value])\n    print(\"Exit code = %d; contents of stdout:\\n%s\" % (result.exit_code, result.stdout))\n    if result.exit_code != 0:\n        traceback.print_exception(result.exc_info[1])\n```\n\nThe code was then executed by running `python test_click.py`\n\nI assume the problem is that the `CliRunner` redirected stderr doesn't implement some details that are required by the `faulthandler` signal handler registration. Ideally, it should just work; or at least, it should avoid crashing and just do nothing (and perhaps be documented somewhere).\n\nEnvironment:\n\n- Python version: 3.11.10\n- Click version: 8.1.7\n"
+      }
+    ],
+    "files": [
+      "src/click/testing.py"
+    ]
+  },
+  {
+    "pr": 3239,
+    "merged": "2026-04-16T08:19:35Z",
+    "base": "60cad4ad6583bf885c62d6f4597f3555d1ee1a0f",
+    "issues": [
+      {
+        "number": 3111,
+        "title": "New \"default\" behaviour in Click 8.3.x is broken for negative boolean flags",
+        "body": "The behaviour of `default=...` for flag values changed in Click 8.3.0, as documented in [the release notes](https://click.palletsprojects.com/en/stable/changes/#version-8-3-0). The new behaviour is broken for negative flags, unless I am holding it wrong. Here's a minimal reproducer (put this in `foo.py`):\n\n```python\nimport click\n\n@click.command('foo')\n@click.option('--without-xyz', 'enable_xyz',\n              help=\"Disable xyz\", flag_value=False, default=True, show_default=True)\ndef foo(enable_xyz):\n    print(f'enable_xyz = {enable_xyz}')\n\nfoo()\n```\n\nThe intent here is that we have an argument representing whether `xyz` is enabled, and a flag named `--without-xyz` which defaults to being disabled. Here, \"disabled\" means that the flag is *not* passed, which means the `default=True` value is used to initialize the `enable_xyz` variable. If `--without-xyz` were passed, the `flag_value=False` would be used to initialize `enable_xyz` instead, which makes sense. Or at least, that was the case in Click 8.2.x:\n\n```\n% ./foo.py\nenable_xyz = True\n\n % ./foo.py --without-xyz\nenable_xyz = False\n```\n\nHowever, with Click 8.3.0, `default=True` is now being treated as a special case. Special cases are often surprising, and indeed here this leads to the following behaviour:\n\n```\n% ./foo.py\nenable_xyz = False\n\n% ./foo.py --without-xyz\nenable_xyz = False\n```\n\nI don't see how the new behaviour makes sense, at least for negative flags. I do not understand why a special case is needed for flags, as documented:\n\n> But there is a special case for flags. If a flag has a flag_value, then setting default=True is interpreted as the flag should be activated by default. So instead of the underlying function receiving the True Python value, it will receive the flag_value.\n\nIs there a reason for this special case?\n\nFWIW, this is a pretty major breaking change that results in the negative flag being always unset. This will often result in a silent change in behaviour for software that used to work as intended. Such software may keep functioning (depending on what `--without-xyz` was disabling), but may change behaviour, performance characteristics, etc. This is pretty bad -- I would have much much preferred a loud error to this silent behaviour change.\n\nAnyway, here are some thoughts:\n- Is the special case really useful and necessary?\n- Would it make sense to make this an explicit error instead of silently changing behaviour in Click 8.3.x?\n- If the Click developers find that this is working as designed, what's the canonical way of adding options like `--without-xyz` that default to being \"off\"? This solution should not require flipping the logic of the application, i.e. using a `disable_xyz` variable name instead (which indeed simplifies the Click option definition but creates double-negatives in the user code that wants to check `if not disable_xyz`).\n- Once the path forward is decided, I believe that a documentation update might be helpful to at least cover how negative options should be done.\n\nCheers and sorry in advance in case I missed something in the documentation that explains my confusion.\n\nEnvironment:\n- Python version: Python 3.10 (but it should reproduce anywhere)\n- Click version: 8.3.x"
+      }
+    ],
+    "files": [
+      "src/click/core.py"
+    ]
+  },
+  {
+    "pr": 3235,
+    "merged": "2026-04-11T08:32:02Z",
+    "base": "1339fd3323357119a9c7a6326c788f80295954ce",
+    "issues": [
+      {
+        "number": 843,
+        "title": "`click.testing.CliRunner.invoke` prevents use of `pdb`",
+        "body": "Will someone please re-open #138.  It's still a problem with Click 6.7.  In particular, my stack trace ends with:\r\n\r\n```\r\n  File \"/home/rsyring/projects/agari-adm-src/agariadm/cli.py\", line 64, in batch\r\n    import pdb; pdb.set_trace()\r\n  File \"/usr/lib/python3.5/bdb.py\", line 52, in trace_dispatch\r\n    return self.dispatch_return(frame, arg)\r\n  File \"/usr/lib/python3.5/bdb.py\", line 96, in dispatch_return\r\n    if self.quitting: raise BdbQuit\r\nbdb.BdbQuit\r\n```\r\n\r\nAnd there is explanation about why this is happening in the related issue."
+      }
+    ],
+    "files": [
+      "src/click/testing.py"
+    ]
+  },
+  {
+    "pr": 3228,
+    "merged": "2026-04-29T23:53:15Z",
+    "base": "19fd4d6e18bc9fce451f92f422696b11169faa57",
+    "issues": [
+      {
+        "number": 2764,
+        "title": "Provide suggestions for misspelled subcommands",
+        "body": "Example app:\r\n\r\n```python\r\nimport click\r\n\r\n@click.group()\r\ndef cli():\r\n    pass\r\n\r\n@cli.command()\r\n@click.option(\"--name\", default=\"World\", help=\"Name of the person to greet.\")\r\ndef hello(name):\r\n    click.echo(f\"Hello, {name}!\")\r\n\r\n@cli.command()\r\ndef goodbye():\r\n    click.echo(\"Goodbye!\")\r\n\r\nif __name__ == \"__main__\":\r\n    cli()\r\n```\r\n\r\nProviding suggestions works well for options:\r\n\r\n```bash\r\n$ python clickfoo.py hello --namee\r\nUsage: clickfoo.py hello [OPTIONS]\r\nTry 'clickfoo.py hello --help' for help.\r\n\r\nError: No such option: --namee Did you mean --name?\r\n```\r\n\r\nBut not for subcommands:\r\n\r\n```bash\r\n$ python clickfoo.py hellow\r\nUsage: clickfoo.py [OPTIONS] COMMAND [ARGS]...\r\nTry 'clickfoo.py --help' for help.\r\n\r\nError: No such command 'hellow'.\r\n```\r\n\r\nDesired output:\r\n\r\n```bash\r\n$ python clickfoo.py hellow\r\nUsage: clickfoo.py [OPTIONS] COMMAND [ARGS]...\r\nTry 'clickfoo.py --help' for help.\r\n\r\nError: No such command 'hellow'. Did you mean `hello`?\r\n```\r\n\r\nIs this something that can be done with click?"
+      },
+      {
+        "number": 3107,
+        "title": "Suggest `Did you mean` for misspelled commands",
+        "body": "### Summary\n\nIt would be useful to end users of click CLI applications if when they misspelled CLI sub-commands they got a helpful `Did you mean...` error message in a similar way to when they misspell an `@option` name (e.g., `--name`).\n\n### Motivating Example\n\nConsider the following example Click CLI app:\n\n```py\nimport click\n\n\n@click.group()\ndef cli():\n    pass\n\n\n@cli.command()\n@click.option(\"--name\", \"-n\", default=\"World\")\ndef greet(name: str) -> None:\n    click.echo(f\"Hello, {name}\")\n\n\n@cli.command()\n@click.option(\"--name\", \"-n\", default=\"Friend\")\ndef farewell(name: str) -> None:\n    click.echo(f\"Goodbye, {name}\")\n\n\nif __name__ == \"__main__\":\n    cli()\n```\n\nIf the user misspells `--name`, they get a helpful `Did you mean` error message:\n\n```\n$ ./main.py greet --nme David \nUsage: main.py greet [OPTIONS]\nTry 'main.py greet --help' for help.\n\nError: No such option: --nme Did you mean --name?\n```\n\nBut if they misspell `greet`, they do not:\n\n```\n$ ./main.py gret --name David\nUsage: main.py [OPTIONS] COMMAND [ARGS]...\nTry 'main.py --help' for help.\n\nError: No such command 'gret'.\n```\n\n#### Test Environment\n\n- Click 8.3.0\n- Python 3.13.8\n\n### Related Work\n\n- #1446\n- #1455"
+      }
+    ],
+    "files": [
+      "src/click/__init__.py",
+      "src/click/core.py",
+      "src/click/exceptions.py",
+      "src/click/parser.py"
+    ]
+  },
+  {
+    "pr": 3225,
+    "merged": "2026-03-01T23:41:05Z",
+    "base": "ae46cfd6bc997804893adc799589248eadcdbc29",
+    "issues": [
+      {
+        "number": 3121,
+        "title": "Using a class as a `flag_value` causes the default to be instantiated in click 8.3.0",
+        "body": "Consider the following code:\n\n```python\nimport click\n\nclass Foo:\n    pass\n\nclass Bar:\n    pass\n\n@click.command()\n@click.option(\"--foo\", \"ty\", flag_value=Foo, type=click.UNPROCESSED, default=True)\n@click.option(\"--bar\", \"ty\", flag_value=Bar, type=click.UNPROCESSED)\ndef main(ty):\n    click.echo(repr(ty))\n\nif __name__ == \"__main__\":\n    main()\n```\n\nWhen run with no arguments using click 8.3.0, this prints `<__main__.Foo object at 0x10bed92b0>`, indicating that `Foo` has been instantiated, which is not what I want.  When using an older version of click, the script outputs `<class '__main__.Foo'>`, which is what I want.\n\nIf the script is passed an explicit `--foo` or `--bar` option, a class is output, indicating that the problem lies with the default handling.\n\nChanging the `default=True` to `default=Foo` does not help."
+      }
+    ],
+    "files": [
+      "src/click/core.py"
+    ]
+  }
+]
