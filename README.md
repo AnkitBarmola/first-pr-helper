@@ -11,3 +11,5 @@ Work in progress.
 | Random guess | 18% |
 | Most-changed files | 43% |
 | Keyword search (BM25) | 72% |
+| Embedding search (function chunks) | 86% |
+| Hybrid (BM25 + embeddings) | 83% |
